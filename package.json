@@ -1,0 +1,46 @@
+{
+  "name": "opencode-visual",
+  "version": "0.1.0-alpha.0",
+  "description": "Visualize an OpenCode session as a subagent tree with tool calls, in the TUI or as an exported diagram.",
+  "type": "module",
+  "scripts": {
+    "build:gui": "vite build",
+    "build:gui:watch": "vite build --watch",
+    "preview:panel": "vite build --config demo/vite.config.ts && vite preview --config demo/vite.config.ts --port 5183 --strictPort",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.gui.json --noEmit",
+    "release:dry": "node scripts/next-version.mjs --dry-run"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./tui": "./src/tui.tsx",
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": [
+    "src",
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "diagram",
+    "visualization",
+    "subagents"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@opencode/plugin": "latest",
+    "d3": "^7.9.2"
+  },
+  "devDependencies": {
+    "@opencode/client": "^2.4.6",
+    "@opencode/theme": "^2.4.6",
+    "@opentui/core": "^0.9.17",
+    "@opentui/solid": "^0.9.17",
+    "@types/node": "^26.6.11",
+    "solid-js": "^1.9.17",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.7",
+    "vite-plugin-solid": "^2.11.10"
+  }
+}
