@@ -66,10 +66,14 @@ Releases are cut automatically by [`.github/workflows/release.yml`](.github/work
 is pushed to `main`. Before tagging, the workflow installs dependencies, typechecks every part, and builds the desktop
 bundle, so a broken build never becomes a release.
 
+- **Alpha channel.** While `package.json` names a prerelease such as `0.1.0-alpha.1`, every release advances the
+  counter (`0.1.0-alpha.2`, ...) and keeps the base version, and GitHub publishes it as a **prerelease**, never as
+  latest. Going stable means tagging a release whose version has no suffix; from then on bumps are `0.1.0` → `0.1.1`
+  (fix) → `0.2.0` (feat) → `1.0.0` (breaking).
 - The next version is computed from conventional commit subjects since the last `v*` tag: `feat:` → minor,
   `fix:`/`perf:`/`refactor:` → patch, `BREAKING CHANGE` or `!:` → major.
 - Commits that are not user-facing (`docs:`, `ci:`, `chore:`, ...) do not produce a release. `release:` commits never
-  trigger one, which prevents loops.
+  trigger one, and a release pushed with the workflow token does not re-trigger it, so loops are impossible.
 - A release bumps `package.json` (and `package-lock.json`), commits `release: vX.Y.Z`, tags it, and creates a GitHub
   release with generated notes.
 - To force one, run the workflow manually (Actions → release → Run workflow) and pick a level.
