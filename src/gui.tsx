@@ -9,9 +9,9 @@ import {
   usePanel,
   usePlugin,
 } from "@opencode/plugin/gui"
-import d3Source from "../node_modules/d3/dist/d3.min.js?raw"
+import pageSource from "../dist/page.js?raw"
 import { collectGraph } from "./collect.ts"
-import { exportFileName, renderHtml, renderMermaid } from "./export.ts"
+import { exportFileName, inlinePage, renderHtml, renderMermaid } from "./export.ts"
 import { type SessionGraph, type SessionStatus } from "./model.ts"
 import { GraphView, PANEL_CSS } from "./panel.tsx"
 
@@ -208,7 +208,7 @@ export function GraphPanel(props: { readonly session: MountedSession }) {
       const saved = await ctx.system.save({
         name,
         content: renderHtml(value, {
-          d3: d3Source,
+          page: inlinePage(pageSource),
           sessionID: value.root.id,
           project: props.session.directory,
         }),

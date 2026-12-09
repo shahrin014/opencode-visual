@@ -45,8 +45,13 @@ jobs:
       - name: Typecheck every part
         run: npm run typecheck
 
-      - name: Build the desktop bundle
-        run: npm run build:gui
+      - name: Test
+        run: npm test
+
+      # Both bundles are committed, so a git install needs no build; this
+      # proves the committed ones match the sources and ships the new ones.
+      - name: Build the page and desktop bundles
+        run: npm run build
 
       - name: Compute next version
         id: next
@@ -62,7 +67,7 @@ jobs:
           V="v${{ steps.next.outputs.new_version }}"
           git config user.name "shahrin014"
           git config user.email "shahrin14@gmail.com"
-          git add package.json package-lock.json
+          git add package.json package-lock.json dist
           git commit -m "release: $V"
           git tag "$V"
           git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main --tags

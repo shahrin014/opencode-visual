@@ -1,4 +1,5 @@
 import type { SessionInfo } from "@opencode/client"
+import { TEST_MODEL } from "./models.ts"
 
 /** Fixtures for the browser preview: a small session tree with tool calls. */
 export const rootID = "ses_9f2c1a7d4b"
@@ -17,7 +18,7 @@ export const sessions: SessionInfo[] = [
     title: "Add a side-panel graph to opencode-visual",
     directory: "/repo/opencode-visual",
     agent: "build",
-    model: { providerID: "anthropic", id: "claude-sonnet-4-5" },
+    model: TEST_MODEL,
     cost: 0.8421,
     tokens: tokens(184320, 22410, 3900, 512000, 41000),
     time: { created: startedAt, updated: startedAt + 120_000 },
@@ -28,7 +29,7 @@ export const sessions: SessionInfo[] = [
     title: "Explore the GUI plugin API",
     directory: "/repo/opencode-visual",
     agent: "explore",
-    model: { providerID: "openai", id: "gpt-5.1-codex" },
+    model: TEST_MODEL,
     cost: 0.0914,
     tokens: tokens(38200, 4100, 0, 96000, 8200),
     time: { created: startedAt + 20_000, updated: startedAt + 60_000 },
@@ -39,7 +40,7 @@ export const sessions: SessionInfo[] = [
     title: "Implement the side panel",
     directory: "/repo/opencode-visual",
     agent: "general",
-    model: { providerID: "anthropic", id: "claude-sonnet-4-5" },
+    model: TEST_MODEL,
     cost: 0.4188,
     tokens: tokens(96800, 14200, 1800, 244000, 19000),
     time: { created: startedAt + 40_000, updated: startedAt + 110_000 },
@@ -50,7 +51,7 @@ export const sessions: SessionInfo[] = [
     title: "Typecheck and build the bundle",
     directory: "/repo/opencode-visual",
     agent: "general",
-    model: { providerID: "anthropic", id: "claude-haiku-4-5" },
+    model: TEST_MODEL,
     cost: 0.0142,
     tokens: tokens(21400, 2600, 0, 31000, 5200),
     time: { created: startedAt + 72_000, updated: startedAt + 90_000 },
@@ -62,7 +63,7 @@ export const sessions: SessionInfo[] = [
     title: "Review the panel markup",
     directory: "/repo/opencode-visual",
     agent: "explore",
-    model: { providerID: "openai", id: "gpt-5.1-codex" },
+    model: TEST_MODEL,
     cost: 0.0219,
     tokens: tokens(12700, 900, 0, 8000, 1100),
     outcome: "interrupted",

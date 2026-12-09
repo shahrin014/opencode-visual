@@ -19,19 +19,20 @@ Desktop-app feature; use the [live page](#live-page-in-a-browser) on headless se
 
 ## Install
 
-Build the desktop bundle once (the TUI and server parts load their TypeScript directly):
-
-```sh
-npm install --legacy-peer-deps
-npm run build:gui
-```
-
-Then add the directory to `opencode.json(c)`:
+Add the directory (or the git URL) to `opencode.json(c)`:
 
 ```jsonc
 {
   "plugins": ["./opencode-visual"]
 }
+```
+
+Nothing needs building: the browser page (`dist/page.js`) and the desktop bundle (`dist/gui-experimental.cjs`) are
+committed, so a clone or `github:` install works as-is. After changing their sources, rebuild them:
+
+```sh
+npm install --legacy-peer-deps
+npm run build        # page bundle, then the desktop bundle (which embeds it)
 ```
 
 Plugin options, `web` (the live page, on by default at `http://127.0.0.1:4319`):
@@ -106,6 +107,23 @@ flowchart you can paste into any Markdown renderer.
 `npm run preview:panel` builds the real panel against fixture data and serves it at
 <http://localhost:5183>. The preview stubs `@opencode/plugin/gui` (the desktop app provides it at runtime), so it
 exercises the same component, data loading, and CSS as the shipped bundle.
+
+## Development
+
+```sh
+npm run dev:page     # the graph page with hot reload, fixtures, live updates
+npm test             # node --test: config parsing, graph model, the HTTP + SSE surface
+npm run build        # dist/page.js then dist/gui-experimental.cjs
+npm run preview:panel  # the desktop panel against fixtures
+```
+
+`npm run dev:page` serves <http://127.0.0.1:4319> from the same HTTP surface as production, with the page's modules
+coming from Vite (`middlewareMode`, polling watcher for mounted filesystems), so editing `src/page/main.js` reloads
+the browser on save. A fixture subagent arrives every 6 s (`--no-grow` stops it) so the live path is always exercised.
+`--port` moves it.
+
+Test data names only the cheapest DeepSeek model, `deepseek-v4.1-flash-free` (`demo/models.ts`), and
+`test/fixtures.test.ts` fails if a fixture names another vendor or model.
 
 ## Releases
 

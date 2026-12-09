@@ -4,8 +4,13 @@
   "description": "Visualize an OpenCode session as a subagent tree with tool calls, in the TUI or as an exported diagram.",
   "type": "module",
   "scripts": {
+    "build": "npm run build:page && npm run build:gui",
+    "build:page": "vite build --config vite.page.config.ts",
+    "prebuild:gui": "npm run build:page",
     "build:gui": "vite build",
     "build:gui:watch": "vite build --watch",
+    "dev:page": "node scripts/dev-page.mjs",
+    "test": "node --test test/*.test.ts",
     "preview:panel": "vite build --config demo/vite.config.ts && vite preview --config demo/vite.config.ts --port 5183 --strictPort",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.gui.json --noEmit",
     "release:dry": "node scripts/next-version.mjs --dry-run"

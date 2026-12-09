@@ -7,7 +7,7 @@ import type { PanelInput } from "@opencode/plugin/tui/context"
 import type { RGBA, ScrollBoxRenderable } from "@opentui/core"
 import { type Tone, renderAscii } from "./ascii.ts"
 import { collectGraph } from "./collect.ts"
-import { loadD3 } from "./d3.ts"
+import { loadPage } from "./page-bundle.ts"
 import { exportFileName, renderHtml } from "./export.ts"
 import { formatCost, formatTokens, totalTokens } from "./model.ts"
 
@@ -254,7 +254,7 @@ async function exportDiagram(context: Context, sessionID: string) {
     await mkdir(join(directory, ".opencode", "visual"), { recursive: true })
     await writeFile(
       target,
-      renderHtml(graph, { d3: loadD3(), sessionID: graph.root.id, project: directory }),
+      renderHtml(graph, { page: loadPage(), sessionID: graph.root.id, project: directory }),
       "utf8",
     )
     context.ui.toast.show({ title: "Diagram exported", message: target, variant: "success", duration: 6000 })

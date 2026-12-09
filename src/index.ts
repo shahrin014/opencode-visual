@@ -3,10 +3,11 @@ import { dirname, join, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import { type DiagramLine, renderAscii, toPlainText } from "./ascii.ts"
 import { type RawSession, collectGraph } from "./collect.ts"
-import { loadD3 } from "./d3.ts"
+import { loadPage } from "./page-bundle.ts"
 import { exportFileName, renderHtml, renderMermaid } from "./export.ts"
 import { type SessionGraph, formatCost, formatTokens, totalTokens } from "./model.ts"
 import { type GraphServer, startGraphServer } from "./web.ts"
+import { parseWebConfig } from "./config.ts"
 
 type Format = "ascii" | "html" | "mermaid"
 
@@ -15,17 +16,6 @@ interface DiagramInput {
   readonly sessionID?: string
   /** Where to write the export. Relative paths resolve against the project directory. */
   readonly path?: string
-}
-
-/** The plugin's `options` entry in opencode.json. */
-interface VisualOptions {
-  readonly web?:
-    | boolean
-    | {
-        readonly enabled?: boolean
-        readonly host?: string
-        readonly port?: number
-      }
 }
 
 /** Events after which the drawn tree may have changed. */
@@ -124,7 +114,7 @@ export default Plugin.define({
 
       if (format === "html") {
         const html = renderHtml(graph, {
-          d3: loadD3(),
+          page: loadPage(),
           sessionID: graph.root.id,
           project: ctx.location.project.canonical,
         })
@@ -203,9 +193,10 @@ export default Plugin.define({
 
     // The live page is optional; it fails soft so a busy port never breaks the
     // plugin's other parts.
-    const web = webOptions((ctx.options ?? {}) as VisualOptions)
+    const web = parseWebConfig(ctx.options, process.env)
     let server: GraphServer | undefined
-    if (web) {
+    if (web.problem) console.log(`[visual] live graph disabled: ${web.problem}`)
+    if (web.enabled && !web.problem) {
       try {
         server = await startGraphServer({
           host: web.host,
@@ -217,7 +208,7 @@ export default Plugin.define({
             const root = sessions.find((session) => !session.parentID) ?? sessions[0]
             return root?.id
           },
-          d3: () => loadD3(),
+          page: () => loadPage(),
           project: ctx.location.project.canonical,
           log: (message) => console.log(message),
         })
@@ -247,18 +238,6 @@ export default Plugin.define({
 
 function liveURL(server: GraphServer, sessionID?: string): string {
   return sessionID ? `${server.url}/?session=${encodeURIComponent(sessionID)}` : `${server.url}/`
-}
-
-/** `options.web` from opencode.json, with env overrides; false turns it off. */
-function webOptions(options: VisualOptions): { host: string; port: number } | undefined {
-  const entry = options.web
-  if (process.env.OPENCODE_VISUAL_WEB === "0" || process.env.OPENCODE_VISUAL_WEB === "false") return undefined
-  if (entry === false) return undefined
-  if (typeof entry === "object" && entry?.enabled === false) return undefined
-  const settings = typeof entry === "object" ? entry : {}
-  const port = Number(process.env.OPENCODE_VISUAL_PORT ?? settings.port ?? 4319)
-  if (Number.isNaN(port) || port < 0) return undefined
-  return { host: process.env.OPENCODE_VISUAL_HOST ?? settings.host ?? "127.0.0.1", port }
 }
 
 function sessionIDOf(event: unknown): string | undefined {

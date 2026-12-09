@@ -23,8 +23,14 @@ export interface GraphServerOptions {
   readonly build: (sessionID: string) => Promise<SessionGraph | undefined>
   /** Which session to show when the URL names none. */
   readonly fallbackSession: () => Promise<string | undefined>
-  /** The d3 UMD bundle inlined into the page; the page falls back to a CDN tag without it. */
-  readonly d3: () => string | undefined
+  /** The page's client code: the built bundle, or Vite's dev tags (see `renderHtml`). */
+  readonly page: () => string | undefined
+  /**
+   * Serves anything that is not `/api/*` — in development, Vite's module
+   * server (see `scripts/dev-page.mjs`). Returns false when it does not handle
+   * the request, which then gets the usual 404.
+   */
+  readonly devMiddleware?: (request: IncomingMessage, response: ServerResponse) => boolean
   readonly project?: string
   readonly log?: (message: string) => void
 }
@@ -80,9 +86,7 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
   const url = `http://${shown.includes(":") ? `[${shown}]` : shown}:${port}`
 
   async function resolveSession(url: URL): Promise<string | undefined> {
-    const named = url.searchParams.get("session") ?? url.searchParams.get("sessionID") ?? undefined
-    if (named) return named
-    return options.fallbackSession()
+    return sessionParam(url.searchParams) ?? (await options.fallbackSession())
   }
 
   async function graphFor(sessionID: string | undefined): Promise<SessionGraph | undefined> {
@@ -105,6 +109,7 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     if (path === "/api/events") return stream(url, request, response)
     if (path === "/api/mermaid") return text(url, response, renderMermaid)
     if (path === "/api/text") return text(url, response, (graph) => renderAsciiText(graph))
+    if (options.devMiddleware?.(request, response)) return
 
     notFound(response, `no route for ${path}`)
   }
@@ -119,7 +124,7 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     const rootID = graph.root.id
     const query = `session=${encodeURIComponent(rootID)}`
     const html = renderHtml(graph, {
-      d3: options.d3(),
+      page: options.page(),
       sessionID: rootID,
       project: options.project,
       live: { events: `/api/events?${query}`, graph: `/api/graph?${query}` },
@@ -211,6 +216,12 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
       await new Promise<void>((resolve) => server.close(() => resolve()))
     },
   }
+}
+
+/** `?session=` (or `?sessionID=`) from a request; blank values count as absent. */
+export function sessionParam(params: URLSearchParams): string | undefined {
+  const named = (params.get("session") ?? params.get("sessionID") ?? "").trim()
+  return named === "" ? undefined : named
 }
 
 function sendJson(response: ServerResponse, value: unknown) {

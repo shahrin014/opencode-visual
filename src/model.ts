@@ -179,7 +179,10 @@ function pickRootID(
   byID: Map<string, SessionInput>,
   requested?: string,
 ): string {
-  if (requested && byID.has(requested)) {
+  if (requested) {
+    // An id that is not in the list must not silently become another tree:
+    // return it as the root so `buildGraph` reports "nothing to draw".
+    if (!byID.has(requested)) return requested
     let current = byID.get(requested)!
     const seen = new Set<string>([current.id])
     while (current.parentID && byID.has(current.parentID) && !seen.has(current.parentID)) {
