@@ -1,6 +1,6 @@
 {
   "name": "opencode-visual",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "description": "Visualize an OpenCode session as a subagent tree with tool calls, in the TUI or as an exported diagram.",
   "type": "module",
   "scripts": {
