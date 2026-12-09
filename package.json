@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "npm run build:page && npm run build:gui",
-    "build:page": "vite build --config vite.page.config.ts",
+    "build:page": "vite build --config vite.page.config.ts && vite build --config vite.anatomy.config.ts && vite build --config vite.elements.config.ts",
     "prebuild:gui": "npm run build:page",
     "build:gui": "vite build",
     "build:gui:watch": "vite build --watch",
@@ -18,6 +18,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./tui": "./src/tui.tsx",
+    "./elements": "./src/components/index.js",
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
   "files": [

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { after, test } from "node:test"
-import { collectGraph } from "../src/collect.ts"
+import { collectAnatomy, collectGraph } from "../src/collect.ts"
 import { startGraphServer } from "../src/web.ts"
 import { messages, rootID, sessions } from "../demo/fixture.ts"
 
@@ -11,18 +11,20 @@ import { messages, rootID, sessions } from "../demo/fixture.ts"
  */
 
 const extra: unknown[] = []
-const build = (sessionID: string) =>
-  collectGraph([...sessions, ...extra] as never, new Map(sessions.map((session) => [session.id, messages(session.id)])), {
-    sessionID,
-    statusOf: () => "idle",
-  })
+const allSessions = () => [...sessions, ...extra] as never
+const allMessages = () => new Map(sessions.map((session) => [session.id, messages(session.id)]))
+const build = (sessionID: string) => collectGraph(allSessions(), allMessages(), { sessionID, statusOf: () => "idle" })
+const buildContext = (sessionID: string) =>
+  collectAnatomy(allSessions(), allMessages(), { sessionID, mcpServers: ["github"] })
 
 const server = await startGraphServer({
   host: "127.0.0.1",
   port: 0,
   build,
+  buildContext,
   fallbackSession: async () => rootID,
   page: () => '<script src="/page.js"></script>',
+  contextPage: () => '<script src="/anatomy.js"></script>',
 })
 
 after(async () => {
@@ -58,6 +60,80 @@ test("snapshots, mermaid and text read the same graph", async () => {
   const text = await (await fetch(`${server.url}/api/text?session=${rootID}`)).text()
   assert.match(text, /Add a side-panel graph to opencode-visual/)
   assert.match(text, /5 sessions · 4 subagents/)
+})
+
+test("the context page carries the anatomy and a second live stream", async () => {
+  const response = await fetch(`${server.url}/context?session=${rootID}`)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get("content-type") ?? "", /text\/html/)
+  const html = await response.text()
+  assert.match(html, /<visual-token-anatomy/)
+  assert.match(html, /window\.__ANATOMY__ = \{/)
+  assert.match(html, /<script src="\/anatomy\.js"><\/script>/)
+  assert.ok(html.includes(`"/api/context/events?session=${rootID}"`), "the context page subscribes to its session")
+  assert.match(html, new RegExp(`href="/\\?session=${rootID}"`), "it links back to the session tree")
+})
+
+test("the anatomy endpoint reports the full distribution", async () => {
+  const snapshot = await (await fetch(`${server.url}/api/context?session=${rootID}`)).json()
+  assert.equal(snapshot.root.kind, "user")
+  assert.equal(snapshot.root.children[0].kind, "infrastructure")
+  assert.equal(snapshot.title, "Add a side-panel graph to opencode-visual")
+  assert.ok(snapshot.totals.input > 0)
+  assert.ok(snapshot.totals.output > 0)
+  assert.ok(snapshot.totals.freshInput > 0)
+  assert.ok(snapshot.totals.files > 0)
+  assert.ok(snapshot.totals.calls > 0)
+
+  const kinds = snapshot.root.children[0].children.map((node: { kind: string }) => node.kind)
+  for (const kind of ["agent", "tools", "skills", "mcp", "filesystem", "conversation"]) {
+    assert.ok(kinds.includes(kind), `${kind} is in the anatomy`)
+  }
+
+  const branch = (kind: string) =>
+    snapshot.root.children[0].children.find((node: { kind: string }) => node.kind === kind)
+  assert.ok(branch("mcp").children.length > 0, "the MCP server's tool is split into its own branch")
+  assert.ok(branch("skills").children.length > 0, "the user's skill is listed")
+
+  const model = branch("agent")
+  assert.equal(model.label, "model")
+  assert.ok(model.cost > 0, "the model branch carries the session cost")
+  assert.ok(model.children.length > 0, "the provider model is named")
+
+  const file = branch("filesystem").children[0]
+  assert.ok(file.reads + file.writes > 0, "a file says how it was touched")
+  assert.equal(typeof file.reads, "number")
+  assert.equal(typeof file.writes, "number")
+})
+
+test("a context broadcast pushes the grown anatomy", { timeout: 15_000 }, async () => {
+  const response = await fetch(`${server.url}/api/context/events?session=${rootID}`)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/)
+  const reader = response.body!.getReader()
+
+  const first = await nextSnapshot(reader)
+  assert.ok(first.totals.sessions >= 5)
+
+  extra.push({
+    id: "ses_contextchild",
+    parentID: rootID,
+    title: "A subagent that enters the context",
+    directory: "/repo",
+    agent: "general",
+    cost: 0.002,
+    tokens: { input: 900, output: 120, reasoning: 0, cache: { read: 300, write: 20 } },
+    time: { created: Date.now(), updated: Date.now() },
+  })
+  await server.broadcast()
+
+  const next = await nextSnapshot(reader)
+  assert.equal(next.totals.sessions, first.totals.sessions + 1)
+  assert.equal(next.root.kind, "user")
+  // Keep the shared fixture at its original size for the graph test below.
+  extra.pop()
+
+  await reader.cancel()
 })
 
 test("a broadcast pushes the new tree to a connected page", { timeout: 15_000 }, async () => {

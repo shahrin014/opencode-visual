@@ -2,8 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin"
 import { type DiagramLine, renderAscii, toPlainText } from "./ascii.ts"
-import { type RawSession, collectGraph } from "./collect.ts"
-import { loadPage } from "./page-bundle.ts"
+import { type RawSession, collectAnatomy, collectGraph } from "./collect.ts"
+import { loadAnatomyPage, loadPage } from "./page-bundle.ts"
 import { exportFileName, renderHtml, renderMermaid } from "./export.ts"
 import { type SessionGraph, formatCost, formatTokens, totalTokens } from "./model.ts"
 import { type GraphServer, startGraphServer } from "./web.ts"
@@ -69,7 +69,24 @@ export default Plugin.define({
       }
     })()
 
-    const collect = async (sessionID: string): Promise<SessionGraph | undefined> => {
+    interface TreeReading {
+      readonly graph: SessionGraph
+      readonly sessions: readonly RawSession[]
+      readonly messages: ReadonlyMap<string, readonly unknown[]>
+    }
+
+    // A page request asks for the graph and the anatomy in quick succession,
+    // and a broadcast asks for both views. Share one read between them.
+    let shared: { readonly id: string; readonly at: number; readonly promise: Promise<TreeReading | undefined> } | undefined
+
+    const readTree = (sessionID: string): Promise<TreeReading | undefined> => {
+      if (shared && shared.id === sessionID && Date.now() - shared.at < 1000) return shared.promise
+      const promise = readTreeNow(sessionID)
+      shared = { id: sessionID, at: Date.now(), promise }
+      return promise
+    }
+
+    const readTreeNow = async (sessionID: string): Promise<TreeReading | undefined> => {
       const page = await ctx.session.list({ directory: ctx.location.directory, limit: 200 })
       const sessions = page.data as unknown as RawSession[]
       const statusOf = (id: string) => (running.has(id) ? ("busy" as const) : ("idle" as const))
@@ -103,7 +120,23 @@ export default Plugin.define({
         }),
       )
 
-      return collectGraph(sessions, messages, { sessionID, statusOf })
+      const graph = collectGraph(sessions, messages, { sessionID, statusOf })
+      return graph ? { graph, sessions, messages } : undefined
+    }
+
+    const collect = async (sessionID: string): Promise<SessionGraph | undefined> => (await readTree(sessionID))?.graph
+
+    const collectContext = async (sessionID: string) => {
+      const tree = await readTree(sessionID)
+      if (!tree) return undefined
+      let mcpServers: string[] = []
+      try {
+        const list = await ctx.mcp.list({ location: { directory: ctx.location.directory } })
+        mcpServers = list.data.map((server) => server.name)
+      } catch {
+        // An MCP inventory is a refinement, not a requirement.
+      }
+      return collectAnatomy(tree.sessions, tree.messages, { sessionID, mcpServers })
     }
 
     const build = async (sessionID: string, format: Format, target?: string): Promise<string> => {
@@ -202,6 +235,7 @@ export default Plugin.define({
           host: web.host,
           port: web.port,
           build: (sessionID) => collect(sessionID),
+          buildContext: (sessionID) => collectContext(sessionID),
           fallbackSession: async () => {
             const page = await ctx.session.list({ directory: ctx.location.directory, limit: 50 })
             const sessions = page.data as unknown as RawSession[]
@@ -209,6 +243,7 @@ export default Plugin.define({
             return root?.id
           },
           page: () => loadPage(),
+          contextPage: () => loadAnatomyPage(),
           project: ctx.location.project.canonical,
           log: (message) => console.log(message),
         })

@@ -87,10 +87,58 @@ Endpoints, for scripts as well as the page:
 | Route | Returns |
 | --- | --- |
 | `GET /` | the interactive page (HTML, d3 inlined) |
+| `GET /context` | the token-anatomy page (HTML, live) |
 | `GET /api/graph?session=` | the current snapshot as JSON |
+| `GET /api/context?session=` | the token anatomy as JSON |
 | `GET /api/events?session=` | server-sent events, one `snapshot` per change |
+| `GET /api/context/events?session=` | the same stream for the anatomy page |
 | `GET /api/mermaid?session=` | the same graph as a Mermaid flowchart |
 | `GET /api/text?session=` | the same graph as plain text |
+
+## Token anatomy
+
+`/context` answers a different question from the session tree: *where did the context go?* It draws the tree as an
+architecture diagram instead of a graph of sessions:
+
+```text
+user ──▶ agent infrastructure ─┬─ model (served by your provider)
+                               ├─ system & tool schemas
+                               ├─ tools       (folded: calls, results enter the prompt)
+                               ├─ mcp         (folded: server · tool)
+                               ├─ skills      (folded: skills the user attached)
+                               ├─ conversation(folded: replies and reasoning)
+                               └─ file system (files read, files written)
+```
+
+Every zone, section and file row carries a bar split into input and output. Sections with children fold to one
+summary row (`read ×5 · grep ×3 · bash ×3 · +4 more`) and expand to per-call rows. The `file system` zone builds a
+real tree from the file paths, marks reads (`R2`) and writes (`W1`), and connects to the infrastructure zone with
+`read` / `write` ports. Provider-reported numbers (the model branch) are unmarked; everything attributed from
+message content is prefixed with `≈`.
+
+**Folded (default)** — the zone stays one screen tall; each section shows its total and a preview of what is inside.
+
+![The token-anatomy page: user card, the agent-infrastructure zone with a model card and four folded sections, and the file-system zone connected by read and write ports](docs/token-anatomy-folded.png)
+
+**Expanded** — `Expand all` opens every section into per-call rows, and the zone grows while the file system stays put.
+
+![The same page with tools, MCP, skills and conversation expanded into rows for grep, bash, webfetch, glob, the MCP tool, the skill and the conversation parts](docs/token-anatomy-open.png)
+
+The chart is a custom element, so other pages can reuse it:
+
+```html
+<script type="module" src="/elements.js"></script>
+<visual-token-anatomy id="anatomy"></visual-token-anatomy>
+<script type="module">
+  const snapshot = await (await fetch("/api/context?session=<id>")).json()
+  document.getElementById("anatomy").data = snapshot
+</script>
+<style>visual-token-anatomy { display: block; height: 640px }</style>
+```
+
+`dist/elements.js` registers `<visual-token-anatomy>` on its own; `dist/anatomy.js` is the built `/context` page that
+wraps it with the nav and the live SSE hookup. The element keeps fold state and zoom across data updates, so a
+streaming snapshot does not reset the view.
 
 The server re-reads a changed tree at most every ~450 ms, and skips sessions whose `time.updated` did not move, so
 a long run does not re-read every message per event. It binds `127.0.0.1` by default and has **no authentication**:
@@ -111,9 +159,9 @@ exercises the same component, data loading, and CSS as the shipped bundle.
 ## Development
 
 ```sh
-npm run dev:page     # the graph page with hot reload, fixtures, live updates
-npm test             # node --test: config parsing, graph model, the HTTP + SSE surface
-npm run build        # dist/page.js then dist/gui-experimental.cjs
+npm run dev:page     # the graph and token-anatomy pages with hot reload, fixtures, live updates
+npm test             # node --test: config parsing, graph model, anatomy, the HTTP + SSE surface
+npm run build        # dist/page.js, dist/anatomy.js, dist/elements.js, then dist/gui-experimental.cjs
 npm run preview:panel  # the desktop panel against fixtures
 ```
 

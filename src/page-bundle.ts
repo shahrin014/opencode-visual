@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { inlinePage } from "./export.ts"
 
-let cached: string | null | undefined
+let cachedPage: string | null | undefined
+let cachedAnatomy: string | null | undefined
 
 /**
  * The page's built client, `dist/page.js` (Vite bundles `src/page/main.js` with
@@ -14,12 +15,20 @@ let cached: string | null | undefined
  * dev server serves the module through Vite instead.
  */
 export function loadPage(): string | undefined {
-  if (cached !== undefined) return cached ?? undefined
+  if (cachedPage === undefined) cachedPage = readBundle("page.js")
+  return cachedPage ?? undefined
+}
+
+/** The token-anatomy page's built client, `dist/anatomy.js`. */
+export function loadAnatomyPage(): string | undefined {
+  if (cachedAnatomy === undefined) cachedAnatomy = readBundle("anatomy.js")
+  return cachedAnatomy ?? undefined
+}
+
+function readBundle(file: string): string | null {
   try {
-    const file = fileURLToPath(new URL("../dist/page.js", import.meta.url))
-    cached = inlinePage(readFileSync(file, "utf8"))
+    return inlinePage(readFileSync(fileURLToPath(new URL(`../dist/${file}`, import.meta.url)), "utf8"))
   } catch {
-    cached = null
+    return null
   }
-  return cached ?? undefined
 }

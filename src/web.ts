@@ -1,4 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
+import type { Anatomy } from "./anatomy.ts"
+import { type AnatomySnapshot, anatomySnapshot, renderAnatomyHtml } from "./anatomy-page.ts"
 import { type SessionGraph, formatCost, formatTokens, totalTokens } from "./model.ts"
 import { type GraphSnapshot, graphSnapshot, renderHtml, renderMermaid } from "./export.ts"
 
@@ -9,11 +11,14 @@ import { type GraphSnapshot, graphSnapshot, renderHtml, renderMermaid } from "./
  * OpenCode does not let a plugin add routes to its own server, so this listens
  * on its own port (localhost by default). Routes:
  *
- *   GET /                    the interactive d3 page, live while the session runs
- *   GET /api/graph?session=  the current snapshot as JSON
- *   GET /api/events?session= server-sent events: one `snapshot` per change
- *   GET /api/mermaid?session= the same graph as a Mermaid flowchart
- *   GET /api/text?session=   the same graph as plain text
+ *   GET /                         the interactive session tree, live
+ *   GET /context                  the token-anatomy view, live
+ *   GET /api/graph?session=       the current graph snapshot as JSON
+ *   GET /api/context?session=     the token-anatomy snapshot as JSON
+ *   GET /api/events?session=      server-sent events: one `snapshot` per change
+ *   GET /api/context/events       the same stream for the anatomy view
+ *   GET /api/mermaid?session=     the same graph as a Mermaid flowchart
+ *   GET /api/text?session=        the same graph as plain text
  */
 export interface GraphServerOptions {
   readonly host: string
@@ -21,12 +26,16 @@ export interface GraphServerOptions {
   readonly port: number
   /** The graph rooted at a session, or undefined when it does not exist. */
   readonly build: (sessionID: string) => Promise<SessionGraph | undefined>
+  /** The token anatomy for the same tree. Enables the `/context` routes. */
+  readonly buildContext?: (sessionID: string) => Promise<Anatomy | undefined>
   /** Which session to show when the URL names none. */
   readonly fallbackSession: () => Promise<string | undefined>
   /** The page's client code: the built bundle, or Vite's dev tags (see `renderHtml`). */
   readonly page: () => string | undefined
+  /** The token-anatomy page's client code. */
+  readonly contextPage?: () => string | undefined
   /**
-   * Serves anything that is not `/api/*` — in development, Vite's module
+   * Serves anything that is not an API route — in development, Vite's module
    * server (see `scripts/dev-page.mjs`). Returns false when it does not handle
    * the request, which then gets the usual 404.
    */
@@ -47,9 +56,12 @@ export interface GraphServer {
   close(): Promise<void>
 }
 
+type View = "graph" | "context"
+
 interface Client {
   readonly response: ServerResponse
   readonly session: string | undefined
+  readonly view: View
 }
 
 const HEARTBEAT_MS = 25_000
@@ -94,6 +106,17 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     return options.build(sessionID)
   }
 
+  async function contextFor(sessionID: string | undefined, graph?: SessionGraph): Promise<AnatomySnapshot | undefined> {
+    if (!sessionID || !options.buildContext) return undefined
+    const anatomy = await options.buildContext(sessionID)
+    if (!anatomy) return undefined
+    return anatomySnapshot(anatomy, {
+      title: graph?.root.title ?? "Session",
+      sessionID: graph?.root.id ?? sessionID,
+      project: options.project,
+    })
+  }
+
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       response.writeHead(405, { allow: "GET, HEAD", "content-type": "text/plain; charset=utf-8" })
@@ -105,8 +128,11 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     const path = url.pathname.replace(/\/+$/, "") || "/"
 
     if (path === "/") return page(url, response)
+    if (path === "/context") return contextPage(url, response)
     if (path === "/api/graph") return snapshot(url, response)
-    if (path === "/api/events") return stream(url, request, response)
+    if (path === "/api/context") return contextSnapshot(url, response)
+    if (path === "/api/events") return stream(url, request, response, "graph")
+    if (path === "/api/context/events") return stream(url, request, response, "context")
     if (path === "/api/mermaid") return text(url, response, renderMermaid)
     if (path === "/api/text") return text(url, response, (graph) => renderAsciiText(graph))
     if (options.devMiddleware?.(request, response)) return
@@ -129,13 +155,28 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
       project: options.project,
       live: { events: `/api/events?${query}`, graph: `/api/graph?${query}` },
     })
-    response.writeHead(200, {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": "no-store",
-      "referrer-policy": "no-referrer",
-      "x-content-type-options": "nosniff",
+    sendHtml(response, html)
+  }
+
+  async function contextPage(url: URL, response: ServerResponse) {
+    const sessionID = await resolveSession(url)
+    const graph = await graphFor(sessionID)
+    if (!graph) {
+      notFound(response, sessionID ? `no session ${sessionID}` : "no sessions yet")
+      return
+    }
+    const snapshot = await contextFor(graph.root.id, graph)
+    if (!snapshot) {
+      notFound(response, "the token-anatomy view is not enabled")
+      return
+    }
+    const query = `session=${encodeURIComponent(graph.root.id)}`
+    const html = renderAnatomyHtml(snapshot, {
+      page: options.contextPage?.(),
+      project: options.project,
+      live: { events: `/api/context/events?${query}`, graph: `/api/context?${query}` },
     })
-    response.end(html)
+    sendHtml(response, html)
   }
 
   async function snapshot(url: URL, response: ServerResponse) {
@@ -145,6 +186,21 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
       return
     }
     sendJson(response, graphSnapshot(graph))
+  }
+
+  async function contextSnapshot(url: URL, response: ServerResponse) {
+    const sessionID = await resolveSession(url)
+    const graph = await graphFor(sessionID)
+    if (!graph) {
+      notFound(response, sessionID ? `no session ${sessionID}` : "no sessions yet")
+      return
+    }
+    const snapshot = await contextFor(graph.root.id, graph)
+    if (!snapshot) {
+      notFound(response, "the token-anatomy view is not enabled")
+      return
+    }
+    sendJson(response, snapshot)
   }
 
   async function text(url: URL, response: ServerResponse, render: (graph: SessionGraph) => string) {
@@ -157,11 +213,20 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     response.end(render(graph))
   }
 
-  async function stream(url: URL, request: IncomingMessage, response: ServerResponse) {
+  async function stream(url: URL, request: IncomingMessage, response: ServerResponse, view: View) {
     const session = await resolveSession(url)
     const graph = await graphFor(session)
     if (!graph) {
       notFound(response, session ? `no session ${session}` : "no sessions yet")
+      return
+    }
+    if (view === "context" && !options.buildContext) {
+      notFound(response, "the token-anatomy view is not enabled")
+      return
+    }
+    const snapshot = view === "context" ? await contextFor(graph.root.id, graph) : undefined
+    if (view === "context" && !snapshot) {
+      notFound(response, "the token-anatomy view is not enabled")
       return
     }
     response.writeHead(200, {
@@ -172,9 +237,10 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     })
     response.write(": connected\n\n")
 
-    const client: Client = { response, session: graph.root.id }
+    const client: Client = { response, session: graph.root.id, view }
     clients.add(client)
-    send(client, graphSnapshot(graph))
+    if (snapshot) sendContext(client, snapshot)
+    else send(client, graphSnapshot(graph))
 
     const done = () => {
       clients.delete(client)
@@ -187,26 +253,52 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     client.response.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
   }
 
+  function sendContext(client: Client, snapshot: AnatomySnapshot) {
+    client.response.write(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
+  }
+
   return {
     url,
     async broadcast() {
       const watched = [...new Set([...clients].map((client) => client.session).filter(Boolean))] as string[]
       if (watched.length === 0) return
-      const snapshots = new Map<string, GraphSnapshot | undefined>()
+      const graphs = new Map<string, GraphSnapshot | undefined>()
+      const contexts = new Map<string, AnatomySnapshot | undefined>()
       await Promise.all(
         watched.map(async (id) => {
+          const views = new Set([...clients].filter((client) => client.session === id).map((client) => client.view))
           try {
             const graph = await options.build(id)
-            snapshots.set(id, graph ? graphSnapshot(graph) : undefined)
+            if (views.has("graph")) graphs.set(id, graph ? graphSnapshot(graph) : undefined)
+            if (views.has("context") && graph && options.buildContext) {
+              const anatomy = await options.buildContext(id)
+              contexts.set(
+                id,
+                anatomy
+                  ? anatomySnapshot(anatomy, {
+                      title: graph.root.title,
+                      sessionID: graph.root.id,
+                      project: options.project,
+                    })
+                  : undefined,
+              )
+            }
           } catch (error) {
             log(`[visual] rebuild for ${id} failed: ${String(error)}`)
-            snapshots.set(id, undefined)
+            if (views.has("graph")) graphs.set(id, undefined)
+            if (views.has("context")) contexts.set(id, undefined)
           }
         }),
       )
       for (const client of clients) {
-        const next = client.session ? snapshots.get(client.session) : undefined
-        if (next) send(client, next)
+        if (!client.session) continue
+        if (client.view === "context") {
+          const next = contexts.get(client.session)
+          if (next) sendContext(client, next)
+        } else {
+          const next = graphs.get(client.session)
+          if (next) send(client, next)
+        }
       }
     },
     async close() {
@@ -222,6 +314,16 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
 export function sessionParam(params: URLSearchParams): string | undefined {
   const named = (params.get("session") ?? params.get("sessionID") ?? "").trim()
   return named === "" ? undefined : named
+}
+
+function sendHtml(response: ServerResponse, html: string) {
+  response.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+  })
+  response.end(html)
 }
 
 function sendJson(response: ServerResponse, value: unknown) {
