@@ -5,10 +5,10 @@ import { test } from "node:test"
 import { TEST_MODEL } from "../demo/models.ts"
 
 /**
- * Test data must name only the cheapest DeepSeek model: fixtures, previews and
- * dev servers are not a place to spend credits or advertise another vendor.
- * This walks the sources it applies to, so a stray model id fails `npm test`
- * instead of drifting.
+ * Test data must name only models from the test chain (`demo/models.ts`):
+ * fixtures, previews and dev servers are not a place to spend credits or
+ * advertise another vendor. This walks the sources it applies to, so a stray
+ * model id fails `npm test` instead of drifting.
  */
 const ROOTS = ["demo", "scripts", "src", "test"]
 const EXTENSIONS = /\.(ts|tsx|js|mjs|jsx)$/
@@ -37,12 +37,11 @@ test("test data names no other vendor", () => {
   assert.deepEqual(offenders, [], "name only DeepSeek models in test data")
 })
 
-test("fixtures use the cheapest DeepSeek model", () => {
+test("fixtures use the free DeepSeek model", () => {
   const named = files.flatMap((path) => {
     const text = readFileSync(path, "utf8")
     return [...text.matchAll(MODEL_ID)].map((match) => ({ path, id: match[1] }))
   })
   const wrong = named.filter((entry) => entry.id !== undefined && entry.id !== TEST_MODEL.id)
-  assert.deepEqual(wrong, [], `fixtures must name ${TEST_MODEL.id} (the cheapest DeepSeek)`)
-  assert.equal(TEST_MODEL.id, "deepseek-v4.1-flash-free")
+  assert.deepEqual(wrong, [], `fixtures must name ${TEST_MODEL.id} (the free DeepSeek)`)
 })

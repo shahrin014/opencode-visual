@@ -122,8 +122,13 @@ coming from Vite (`middlewareMode`, polling watcher for mounted filesystems), so
 the browser on save. A fixture subagent arrives every 6 s (`--no-grow` stops it) so the live path is always exercised.
 `--port` moves it.
 
-Test data names only the cheapest DeepSeek model, `deepseek-v4.1-flash-free` (`demo/models.ts`), and
-`test/fixtures.test.ts` fails if a fixture names another vendor or model.
+Test data names `deepseek-v4.1-flash-free` (`demo/models.ts`), the free DeepSeek, and `test/fixtures.test.ts` fails if a
+fixture names another vendor or model. `npm test` never calls a model, so tests do not depend on quota.
+
+Anything that does drive a model in a check walks `TEST_MODELS`: the free tier first, then
+`openrouter/deepseek/deepseek-v4.1-flash-1017` (the cheapest paid DeepSeek, $0.02/$0.20 per million) once the free
+tier's daily limit is spent. `nextTestModel()` and `isQuotaError()` (`demo/models.ts`) decide that move, and
+`test/models.test.ts` pins both — a limit error advances the chain, a 401 or a context overflow does not.
 
 ## Releases
 
