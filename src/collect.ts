@@ -28,7 +28,7 @@ export interface RawSession {
     readonly reasoning: number
     readonly cache: { readonly read: number; readonly write: number }
   }
-  readonly time: { readonly created: number }
+  readonly time: { readonly created: number; readonly updated?: number }
   readonly outcome?: "succeeded" | "failed" | "interrupted"
 }
 

@@ -1,7 +1,7 @@
 # opencode-visual
 
 See what a session actually did: the session, every subagent it spawned, and the tools each one called — as a tree in
-the terminal, a panel in OpenCode Desktop, or a self-contained interactive page you can open in a browser.
+the terminal, a panel in OpenCode Desktop, or an interactive page in a browser that updates while the session runs.
 
 ## Parts
 
@@ -9,11 +9,13 @@ One package, three parts, all built from the same graph model:
 
 | Part | Export | Where it runs | What it adds |
 | --- | --- | --- | --- |
-| Server | `.` | OpenCode server | `visual_diagram` tool (`ascii`, `mermaid`, `html`) and a `visual-export` command |
+| Server | `.` | OpenCode server | `visual_diagram` tool (`ascii`, `mermaid`, `html`), a `visual-export` command, and the live page in a browser |
 | TUI | `./tui` | Terminal | `session.panel` diagram, `/visual`, `t e f q r` keys, local HTML export |
-| GUI | `./gui-experimental` | Desktop / web | Side panel tab with a live tree, tool chips, node details, Mermaid copy, HTML save |
+| GUI | `./gui-experimental` | Desktop app windows | Side panel tab with a live tree, tool chips, node details, Mermaid copy, HTML save |
 
-The desktop panel and the exported page read the same server data as the terminal, so they never disagree.
+The desktop panel, the live page, and the exported page read the same server data as the terminal, so they never
+disagree. The browser web UI served by `opencode serve` runs **built-in** plugin GUIs only, so the side panel is a
+Desktop-app feature; use the [live page](#live-page-in-a-browser) on headless servers.
 
 ## Install
 
@@ -32,11 +34,28 @@ Then add the directory to `opencode.json(c)`:
 }
 ```
 
+Plugin options, `web` (the live page, on by default at `http://127.0.0.1:4319`):
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "./opencode-visual",
+      "options": {
+        "web": { "host": "0.0.0.0", "port": 4319 }  // or "web": false
+      }
+    }
+  ]
+}
+```
+
+`OPENCODE_VISUAL_WEB=0`, `OPENCODE_VISUAL_HOST`, and `OPENCODE_VISUAL_PORT` override it.
+
 Restart OpenCode. One entry loads all three parts; OpenCode Desktop only reads `opencode.json(c)`.
 
 ## Use
 
-**Desktop / web side panel.** Run `/visual` in a session, or pick **Visualize session** in the command palette. The
+**Desktop side panel.** Run `/visual` in a session, or pick **Visualize session** in the command palette. The
 panel lists the tree, the tool calls per session, token and cost totals, and a detail pane for the selected node.
 It refreshes itself as the session runs. Buttons: `tools` (hide tool chips), `mermaid` (copy the flowchart),
 `export` (save the interactive HTML page), `refresh`.
@@ -48,11 +67,39 @@ session.
 **Agent tool.** The model can call `visual_diagram` with `format: "ascii" | "mermaid" | "html"` and an optional
 `sessionID` to diagram another session.
 
+## Live page in a browser
+
+The server part also hosts the graph itself, so a headless box has something to open:
+
+```text
+http://127.0.0.1:4319/                     the latest root session
+http://127.0.0.1:4319/?session=<id>        that session's tree
+```
+
+The page is the same d3 view as the export, plus **live updates**: it subscribes to server-sent events and redraws
+whenever the session changes (a subagent spawning, a tool starting or finishing, tokens and cost moving). Collapsed
+branches, zoom, and the search query survive a redraw; the view only refits when new sessions appear. A pill in the
+header shows `live` / `reconnecting…`.
+
+Endpoints, for scripts as well as the page:
+
+| Route | Returns |
+| --- | --- |
+| `GET /` | the interactive page (HTML, d3 inlined) |
+| `GET /api/graph?session=` | the current snapshot as JSON |
+| `GET /api/events?session=` | server-sent events, one `snapshot` per change |
+| `GET /api/mermaid?session=` | the same graph as a Mermaid flowchart |
+| `GET /api/text?session=` | the same graph as plain text |
+
+The server re-reads a changed tree at most every ~450 ms, and skips sessions whose `time.updated` did not move, so
+a long run does not re-read every message per event. It binds `127.0.0.1` by default and has **no authentication**:
+set `host` to `0.0.0.0` only on a network you trust.
+
 ## Exports
 
 HTML exports go to `.opencode/visual/` and are self-contained: the d3 bundle is inlined, so the page works offline.
-Open one in a browser to click nodes to fold, scroll to zoom, and drag to pan. Mermaid output is a `flowchart TD` you
-can paste into any Markdown renderer.
+Open one in a browser to click nodes to fold, scroll to zoom, and drag to pan. Mermaid output is a `graph LR`
+flowchart you can paste into any Markdown renderer.
 
 ## Preview the panel
 

@@ -13,6 +13,12 @@ export interface HtmlOptions {
   readonly sessionID?: string
   readonly project?: string
   readonly generatedAt?: number
+  /**
+   * Live mode: the page subscribes to `events` (server-sent events) and
+   * redraws from each snapshot, so it follows a running session. Omit it for a
+   * self-contained page that never changes.
+   */
+  readonly live?: { readonly events: string; readonly graph: string }
 }
 
 interface WireNode {
@@ -32,20 +38,56 @@ interface WireNode {
   readonly children: WireNode[]
 }
 
+/** One graph as the page draws it, and what a live server streams. */
+export interface GraphSnapshot {
+  readonly root: WireNode
+  readonly rootID: string
+  readonly title: string
+  readonly totals: {
+    readonly sessions: number
+    readonly subagents: number
+    readonly tools: number
+    readonly failedTools: number
+    readonly cost: string
+    readonly tokens: string
+  }
+  readonly generatedAt: number
+}
+
+export function graphSnapshot(graph: SessionGraph, generatedAt = Date.now()): GraphSnapshot {
+  const totals = graph.totals
+  return {
+    root: toWire(graph.root),
+    rootID: graph.root.id,
+    title: graph.root.title,
+    totals: {
+      sessions: totals.sessions,
+      subagents: totals.subagents,
+      tools: totals.tools,
+      failedTools: totals.failedTools,
+      cost: formatCost(totals.cost),
+      tokens: formatTokens(totalTokens(totals.tokens)),
+    },
+    generatedAt,
+  }
+}
+
 /** Build a self-contained, interactive d3 tree page for the graph. */
 export function renderHtml(graph: SessionGraph, options: HtmlOptions = {}): string {
-  const data = toWire(graph.root)
+  const snapshot = graphSnapshot(graph, options.generatedAt)
   const d3 = options.d3?.trim()
   const d3Tag = d3
     ? `<script>${d3}</script>`
     : `<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>`
 
   const title = graph.root.title
-  const generated = new Date(options.generatedAt ?? Date.now())
-  const totals = graph.totals
+  const generated = new Date(snapshot.generatedAt)
+  const totals = snapshot.totals
+  const live = options.live ? safeJson(options.live) : "null"
 
   return HTML_TEMPLATE.replace("/*__D3__*/", () => d3Tag)
-    .replace("/*__DATA__*/null", () => safeJson(data))
+    .replace("/*__DATA__*/null", () => safeJson(snapshot))
+    .replace("/*__LIVE__*/null", () => live)
     .replaceAll("__TITLE__", () => escapeHtml(title))
     .replaceAll("__SESSION__", () => escapeHtml(options.sessionID ?? graph.root.id))
     .replaceAll("__PROJECT__", () => escapeHtml(options.project ?? ""))
@@ -53,8 +95,8 @@ export function renderHtml(graph: SessionGraph, options: HtmlOptions = {}): stri
     .replaceAll("__SESSIONS__", () => String(totals.sessions))
     .replaceAll("__SUBAGENTS__", () => String(totals.subagents))
     .replaceAll("__TOOLS__", () => String(totals.tools))
-    .replaceAll("__COST__", () => escapeHtml(formatCost(totals.cost)))
-    .replaceAll("__TOKENS__", () => escapeHtml(formatTokens(totalTokens(totals.tokens))))
+    .replaceAll("__COST__", () => escapeHtml(totals.cost))
+    .replaceAll("__TOKENS__", () => escapeHtml(totals.tokens))
 }
 
 function toWire(node: SessionNode): WireNode {
@@ -252,6 +294,17 @@ const HTML_TEMPLATE = String.raw`<!doctype html>
   }
   .legend i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 5px; }
   .hint { position: absolute; right: 18px; bottom: 14px; color: var(--faint); font-size: 11px; }
+  .live {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 999px; font-size: 11.5px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+  }
+  .live[hidden] { display: none; }
+  .live i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .live[data-state="live"] { color: var(--ok); border-color: #3fb95055; }
+  .live[data-state="live"] i { background: var(--ok); animation: pulse 1.6s ease-in-out infinite; }
+  .live[data-state="connecting"] i, .live[data-state="reconnecting"] i { background: var(--warn); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
   #tooltip {
     position: fixed; pointer-events: none; z-index: 10;
     max-width: 340px; padding: 10px 12px; border-radius: 10px;
@@ -274,13 +327,14 @@ const HTML_TEMPLATE = String.raw`<!doctype html>
     <div class="sub">session __SESSION__ __PROJECT__ · __GENERATED__</div>
   </div>
   <div class="chips">
-    <span class="chip"><b>__SESSIONS__</b> sessions</span>
-    <span class="chip"><b>__SUBAGENTS__</b> subagents</span>
-    <span class="chip"><b>__TOOLS__</b> tool calls</span>
-    <span class="chip"><b>__COST__</b> cost</span>
-    <span class="chip"><b>__TOKENS__</b> tokens</span>
+    <span class="chip"><b id="stat-sessions">__SESSIONS__</b> sessions</span>
+    <span class="chip"><b id="stat-subagents">__SUBAGENTS__</b> subagents</span>
+    <span class="chip"><b id="stat-tools">__TOOLS__</b> tool calls</span>
+    <span class="chip"><b id="stat-cost">__COST__</b> cost</span>
+    <span class="chip"><b id="stat-tokens">__TOKENS__</b> tokens</span>
   </div>
   <div class="spacer"></div>
+  <div id="live" class="live" hidden><i></i><span id="live-text">connecting…</span></div>
   <div class="search">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
     <input id="search" type="search" placeholder="Find session, agent, or tool…" autocomplete="off" spellcheck="false" />
@@ -305,6 +359,7 @@ const HTML_TEMPLATE = String.raw`<!doctype html>
 /*__D3__*/
 <script>
 window.__GRAPH__ = /*__DATA__*/null;
+window.__LIVE__ = /*__LIVE__*/null;
 </script>
 <script>
 (() => {
@@ -315,7 +370,8 @@ window.__GRAPH__ = /*__DATA__*/null;
     return;
   }
 
-  const data = window.__GRAPH__;
+  const snapshot = window.__GRAPH__;
+  const data = snapshot.root;
   const NODE_W = 268;
   const NODE_H = 76;
   const GAP_X = 340;
@@ -332,11 +388,33 @@ window.__GRAPH__ = /*__DATA__*/null;
   svg.call(zoom).on("dblclick.zoom", null);
 
   const tree = d3.tree().nodeSize([GAP_Y, GAP_X]);
-  const root = d3.hierarchy(data, (node) => node.children);
+  // Nodes the user folded, kept across live snapshots so a refresh does not reopen them.
+  const folded = new Set();
+  let root = buildRoot(data);
   root.x0 = 0;
   root.y0 = 0;
   let uid = 0;
   let currentTransform = d3.zoomIdentity;
+
+  function buildRoot(payload) {
+    const next = d3.hierarchy(payload, (node) => node.children);
+    if (folded.size > 0) {
+      next.each((node) => {
+        if (node.depth > 0 && node.children && folded.has(node.data.id)) {
+          node._children = node.children;
+          node.children = null;
+        }
+      });
+    }
+    return next;
+  }
+
+  function rememberFolded() {
+    root.each((node) => {
+      if (!node.children && node._children) folded.add(node.data.id);
+      else folded.delete(node.data.id);
+    });
+  }
 
   const color = (node) =>
     node.data.outcome === "failed" ? "#f85149"
@@ -377,6 +455,7 @@ window.__GRAPH__ = /*__DATA__*/null;
         event.stopPropagation();
         if (d.children) { d._children = d.children; d.children = null; }
         else if (d._children) { d.children = d._children; d._children = null; }
+        rememberFolded();
         update(d);
       })
       .on("mousemove", (event, d) => showTooltip(event, d))
@@ -492,6 +571,7 @@ window.__GRAPH__ = /*__DATA__*/null;
       if (collapsed && d.depth > 0 && d.children) { d._children = d.children; d.children = null; }
       if (!collapsed && d._children) { d.children = d._children; d._children = null; }
     });
+    rememberFolded();
     update(root);
     setTimeout(fit, 320);
   }
@@ -521,8 +601,9 @@ window.__GRAPH__ = /*__DATA__*/null;
 
   let hits = [];
   let hitIndex = -1;
-  search.addEventListener("input", () => {
-    const query = search.value.trim().toLowerCase();
+
+  function runSearch(raw) {
+    const query = raw.trim().toLowerCase();
     hits = [];
     nodeLayer.selectAll("g.node").each(function (d) {
       const haystack = [d.data.title, d.data.agent, d.data.model, ...d.data.tools.map((tool) => tool.name)].join(" ").toLowerCase();
@@ -531,7 +612,9 @@ window.__GRAPH__ = /*__DATA__*/null;
       if (match) hits.push(d);
     });
     hitIndex = hits.length ? 0 : -1;
-  });
+  }
+
+  search.addEventListener("input", () => runSearch(search.value));
 
   search.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || !hits.length) return;
@@ -541,11 +624,59 @@ window.__GRAPH__ = /*__DATA__*/null;
     svg.transition().duration(400).call(zoom.transform, transform);
   });
 
+  /** Replace the drawn tree with a new snapshot, keeping folds, zoom and search. */
+  function applySnapshot(next) {
+    if (!next || !next.root) return;
+    const before = new Set(root.descendants().map((node) => node.data.id));
+    rememberFolded();
+    root = buildRoot(next.root);
+    // New sessions arrive folded open, but keep the view where the user left it.
+    update(root);
+    updateStats(next);
+    if (search.value.trim()) runSearch(search.value);
+    // Only refit when the tree grew, so a running session does not move the view.
+    const grew = root.descendants().some((node) => !before.has(node.data.id));
+    if (grew) setTimeout(fit, 320);
+  }
+
+  function updateStats(next) {
+    const totals = next.totals || {};
+    const set = (id, value) => { const el = document.getElementById(id); if (el && value !== undefined) el.textContent = value; };
+    set("stat-sessions", totals.sessions);
+    set("stat-subagents", totals.subagents);
+    set("stat-tools", totals.tools);
+    set("stat-cost", totals.cost);
+    set("stat-tokens", totals.tokens);
+    if (next.title) {
+      document.title = next.title + " · session graph";
+      const heading = document.querySelector(".brand h1");
+      if (heading) heading.textContent = next.title;
+    }
+  }
+
   update(root, false);
   // The first layout animates node positions in; fit once it has settled.
   setTimeout(fit, 420);
   setTimeout(fit, 900);
   window.addEventListener("resize", () => { clearTimeout(window.__fitTimer); window.__fitTimer = setTimeout(fit, 200); });
+
+  // Live mode: a server streams a snapshot whenever the session changes.
+  const live = window.__LIVE__;
+  const pill = document.getElementById("live");
+  const pillText = document.getElementById("live-text");
+  if (live && window.EventSource && pill) {
+    pill.hidden = false;
+    const state = (value, text) => { pill.dataset.state = value; pillText.textContent = text; };
+    state("connecting", "connecting…");
+    const source = new EventSource(live.events);
+    source.addEventListener("open", () => state("live", "live"));
+    source.addEventListener("snapshot", (event) => {
+      state("live", "live");
+      try { applySnapshot(JSON.parse(event.data)); }
+      catch (error) { state("reconnecting", "bad snapshot"); }
+    });
+    source.addEventListener("error", () => state("reconnecting", "reconnecting…"));
+  }
 })();
 </script>
 </body>

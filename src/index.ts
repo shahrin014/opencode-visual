@@ -6,6 +6,7 @@ import { type RawSession, collectGraph } from "./collect.ts"
 import { loadD3 } from "./d3.ts"
 import { exportFileName, renderHtml, renderMermaid } from "./export.ts"
 import { type SessionGraph, formatCost, formatTokens, totalTokens } from "./model.ts"
+import { type GraphServer, startGraphServer } from "./web.ts"
 
 type Format = "ascii" | "html" | "mermaid"
 
@@ -16,6 +17,37 @@ interface DiagramInput {
   readonly path?: string
 }
 
+/** The plugin's `options` entry in opencode.json. */
+interface VisualOptions {
+  readonly web?:
+    | boolean
+    | {
+        readonly enabled?: boolean
+        readonly host?: string
+        readonly port?: number
+      }
+}
+
+/** Events after which the drawn tree may have changed. */
+const TREE_EVENTS = new Set([
+  "session.created",
+  "session.deleted",
+  "session.renamed",
+  "session.moved",
+  "session.forked",
+  "session.status",
+  "session.idle",
+  "session.usage.updated",
+  "session.execution.started",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.tool.called",
+  "session.tool.success",
+  "session.tool.failed",
+  "session.step.ended",
+])
+
 export default Plugin.define({
   id: "visual",
   async setup(ctx) {
@@ -23,6 +55,9 @@ export default Plugin.define({
     // stream. Sessions that finished before this plugin loaded read as idle.
     const running = new Set<string>()
     const controller = new AbortController()
+    // Session id -> the messages read at its `time.updated`, so a live rebuild
+    // only re-reads sessions that actually changed.
+    const readings = new Map<string, { readonly stamp: number; readonly messages: readonly unknown[] }>()
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
@@ -37,6 +72,7 @@ export default Plugin.define({
           ) {
             running.delete(sessionID)
           }
+          if (TREE_EVENTS.has(event.type)) scheduleBroadcast()
         }
       } catch {
         // Aborted on unload, or the stream ended; nothing to report.
@@ -53,12 +89,24 @@ export default Plugin.define({
       const shape = collectGraph(sessions, new Map(), { sessionID, statusOf })
       if (!shape) return undefined
 
+      // A live page rebuilds on every change; a session whose `time.updated`
+      // has not moved cannot have new messages, so its reading is reused.
       const messages = new Map<string, readonly unknown[]>()
       await Promise.all(
         shape.nodes.map(async (node) => {
+          const stamp = sessions.find((session) => session.id === node.id)?.time.updated ?? 0
+          const cached = readings.get(node.id)
+          // Only idle sessions are cacheable: while one runs, its tool parts
+          // change without reliably moving `time.updated`.
+          if (cached && cached.stamp === stamp && stamp > 0 && !running.has(node.id)) {
+            messages.set(node.id, cached.messages)
+            return
+          }
           try {
             const context = (await ctx.session.context({ sessionID: node.id })) as unknown
-            messages.set(node.id, Array.isArray(context) ? context : ((context as { data?: unknown[] }).data ?? []))
+            const value = Array.isArray(context) ? context : ((context as { data?: unknown[] }).data ?? [])
+            messages.set(node.id, value)
+            readings.set(node.id, { stamp, messages: value })
           } catch {
             messages.set(node.id, [])
           }
@@ -88,6 +136,7 @@ export default Plugin.define({
         return [
           `Wrote ${file}`,
           `${graph.totals.sessions} sessions · ${graph.totals.subagents} subagents · ${graph.totals.tools} tool calls · ${formatCost(graph.totals.cost)} · ${formatTokens(totalTokens(graph.totals.tokens))} tokens`,
+          ...(server ? [`Live in a browser: ${liveURL(server, graph.root.id)}`] : []),
           "Open it in a browser: click a node to fold, scroll to zoom, drag to pan.",
         ].join("\n")
       }
@@ -129,7 +178,14 @@ export default Plugin.define({
           const sessionID = input.sessionID ?? context.sessionID
           const format = input.format ?? "ascii"
           const content = await build(sessionID, format, input.path)
-          return { content, metadata: { format, sessionID } }
+          return {
+            content,
+            metadata: {
+              format,
+              sessionID,
+              ...(server ? { url: liveURL(server, sessionID) } : {}),
+            },
+          }
         },
       })
     })
@@ -145,9 +201,65 @@ export default Plugin.define({
       })
     })
 
-    return () => controller.abort()
+    // The live page is optional; it fails soft so a busy port never breaks the
+    // plugin's other parts.
+    const web = webOptions((ctx.options ?? {}) as VisualOptions)
+    let server: GraphServer | undefined
+    if (web) {
+      try {
+        server = await startGraphServer({
+          host: web.host,
+          port: web.port,
+          build: (sessionID) => collect(sessionID),
+          fallbackSession: async () => {
+            const page = await ctx.session.list({ directory: ctx.location.directory, limit: 50 })
+            const sessions = page.data as unknown as RawSession[]
+            const root = sessions.find((session) => !session.parentID) ?? sessions[0]
+            return root?.id
+          },
+          d3: () => loadD3(),
+          project: ctx.location.project.canonical,
+          log: (message) => console.log(message),
+        })
+        console.log(`[visual] live graph: ${liveURL(server)}`)
+      } catch (error) {
+        console.log(`[visual] live graph disabled: ${String(error)}`)
+      }
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function scheduleBroadcast() {
+      if (!server || timer) return
+      // Coalesce bursts: a running step emits many events per second.
+      timer = setTimeout(() => {
+        timer = undefined
+        void server?.broadcast()
+      }, 450)
+    }
+
+    return () => {
+      controller.abort()
+      if (timer) clearTimeout(timer)
+      void server?.close()
+    }
   },
 })
+
+function liveURL(server: GraphServer, sessionID?: string): string {
+  return sessionID ? `${server.url}/?session=${encodeURIComponent(sessionID)}` : `${server.url}/`
+}
+
+/** `options.web` from opencode.json, with env overrides; false turns it off. */
+function webOptions(options: VisualOptions): { host: string; port: number } | undefined {
+  const entry = options.web
+  if (process.env.OPENCODE_VISUAL_WEB === "0" || process.env.OPENCODE_VISUAL_WEB === "false") return undefined
+  if (entry === false) return undefined
+  if (typeof entry === "object" && entry?.enabled === false) return undefined
+  const settings = typeof entry === "object" ? entry : {}
+  const port = Number(process.env.OPENCODE_VISUAL_PORT ?? settings.port ?? 4319)
+  if (Number.isNaN(port) || port < 0) return undefined
+  return { host: process.env.OPENCODE_VISUAL_HOST ?? settings.host ?? "127.0.0.1", port }
+}
 
 function sessionIDOf(event: unknown): string | undefined {
   const data = (event as { data?: { sessionID?: unknown } }).data
