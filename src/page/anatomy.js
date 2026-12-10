@@ -38,3 +38,19 @@ if (live && window.EventSource && pill) {
   })
   source.addEventListener("error", () => state("reconnecting", "reconnecting…"))
 }
+
+// Keyboard: switch views without going back to the header. Only the live page
+// has somewhere to go; a static export keeps the keys for itself.
+if (live) {
+  const sessionID = snapshot.sessionID
+  const go = (path) => {
+    location.href = path + "?session=" + encodeURIComponent(sessionID)
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return
+    if (event.target.closest?.("input, textarea, [contenteditable]")) return
+    if (event.key === "1") go("/")
+    else if (event.key === "2") go("/context")
+    else if (event.key === "s") go("/sessions")
+  })
+}

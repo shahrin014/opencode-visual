@@ -75,7 +75,19 @@ The server part also hosts the graph itself, so a headless box has something to 
 ```text
 http://127.0.0.1:4319/                     the latest root session
 http://127.0.0.1:4319/?session=<id>        that session's tree
+http://127.0.0.1:4319/context?session=<id> the same session's token anatomy
+http://127.0.0.1:4319/sessions              every session this server can draw
 ```
+
+The three pages are one product, not three URLs:
+
+- **A switch in the header** moves between the session tree and the token anatomy. It carries `?session=`, so
+  changing views keeps the session you were reading.
+- **`sessions`** opens the picker, which lists one row per root with its subagent count, cost, tokens, status and age.
+  Each row opens either view directly. A subagent is not a row of its own: opening it shows the tree it belongs to.
+  From a page with a missing session, the picker (and the latest session) is the way out instead of a bare 404.
+- **Keyboard**, since both views are mostly canvas: `1` tree, `2` anatomy, `s` sessions, `/` search, `f` fit,
+  `e` / `c` expand or collapse all, `Escape` clears the search.
 
 The page is the same d3 view as the export, plus **live updates**: it subscribes to server-sent events and redraws
 whenever the session changes (a subagent spawning, a tool starting or finishing, tokens and cost moving). Collapsed
@@ -88,12 +100,17 @@ Endpoints, for scripts as well as the page:
 | --- | --- |
 | `GET /` | the interactive page (HTML, d3 inlined) |
 | `GET /context` | the token-anatomy page (HTML, live) |
+| `GET /sessions` | the session picker (HTML) |
 | `GET /api/graph?session=` | the current snapshot as JSON |
 | `GET /api/context?session=` | the token anatomy as JSON |
+| `GET /api/sessions` | the picker's rows as JSON |
 | `GET /api/events?session=` | server-sent events, one `snapshot` per change |
 | `GET /api/context/events?session=` | the same stream for the anatomy page |
 | `GET /api/mermaid?session=` | the same graph as a Mermaid flowchart |
 | `GET /api/text?session=` | the same graph as plain text |
+
+A self-contained HTML export has none of this: no routes exist on disk, so it carries no view switch and no picker
+link, and stays a single portable file.
 
 ## Token anatomy
 

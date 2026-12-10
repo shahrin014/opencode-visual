@@ -2,7 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Anatomy } from "./anatomy.ts"
 import { type AnatomySnapshot, anatomySnapshot, renderAnatomyHtml } from "./anatomy-page.ts"
 import { type SessionGraph, formatCost, formatTokens, totalTokens } from "./model.ts"
-import { type GraphSnapshot, graphSnapshot, renderHtml, renderMermaid } from "./export.ts"
+import { type GraphSnapshot, escapeHtml, graphSnapshot, renderHtml, renderMermaid } from "./export.ts"
+import { type SessionRow, renderSessionsHtml } from "./sessions.ts"
 
 /**
  * A tiny HTTP surface for the graph, so a headless `opencode serve` box still
@@ -13,8 +14,10 @@ import { type GraphSnapshot, graphSnapshot, renderHtml, renderMermaid } from "./
  *
  *   GET /                         the interactive session tree, live
  *   GET /context                  the token-anatomy view, live
+ *   GET /sessions                 every session this server can draw
  *   GET /api/graph?session=       the current graph snapshot as JSON
  *   GET /api/context?session=     the token-anatomy snapshot as JSON
+ *   GET /api/sessions             the session list as JSON
  *   GET /api/events?session=      server-sent events: one `snapshot` per change
  *   GET /api/context/events       the same stream for the anatomy view
  *   GET /api/mermaid?session=     the same graph as a Mermaid flowchart
@@ -34,6 +37,8 @@ export interface GraphServerOptions {
   readonly page: () => string | undefined
   /** The token-anatomy page's client code. */
   readonly contextPage?: () => string | undefined
+  /** The sessions the picker can offer. Its argument is the session the URL named, if any. */
+  readonly sessions?: (sessionID: string | undefined) => Promise<readonly SessionRow[]>
   /**
    * Serves anything that is not an API route — in development, Vite's module
    * server (see `scripts/dev-page.mjs`). Returns false when it does not handle
@@ -129,8 +134,10 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
 
     if (path === "/") return page(url, response)
     if (path === "/context") return contextPage(url, response)
+    if (path === "/sessions") return sessionList(url, response)
     if (path === "/api/graph") return snapshot(url, response)
     if (path === "/api/context") return contextSnapshot(url, response)
+    if (path === "/api/sessions") return sessionListJson(url, response)
     if (path === "/api/events") return stream(url, request, response, "graph")
     if (path === "/api/context/events") return stream(url, request, response, "context")
     if (path === "/api/mermaid") return text(url, response, renderMermaid)
@@ -144,7 +151,7 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     const sessionID = await resolveSession(url)
     const graph = await graphFor(sessionID)
     if (!graph) {
-      notFound(response, sessionID ? `no session ${sessionID}` : "no sessions yet")
+      notFoundPage(response, sessionID ? `no session ${sessionID}` : "no sessions yet")
       return
     }
     const rootID = graph.root.id
@@ -162,12 +169,12 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     const sessionID = await resolveSession(url)
     const graph = await graphFor(sessionID)
     if (!graph) {
-      notFound(response, sessionID ? `no session ${sessionID}` : "no sessions yet")
+      notFoundPage(response, sessionID ? `no session ${sessionID}` : "no sessions yet")
       return
     }
     const snapshot = await contextFor(graph.root.id, graph)
     if (!snapshot) {
-      notFound(response, "the token-anatomy view is not enabled")
+      notFoundPage(response, "the token-anatomy view is not enabled")
       return
     }
     const query = `session=${encodeURIComponent(graph.root.id)}`
@@ -177,6 +184,24 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
       live: { events: `/api/context/events?${query}`, graph: `/api/context?${query}` },
     })
     sendHtml(response, html)
+  }
+
+  async function sessionList(url: URL, response: ServerResponse) {
+    if (!options.sessions) {
+      notFoundPage(response, "the session list is not enabled")
+      return
+    }
+    const rows = await options.sessions(sessionParam(url.searchParams))
+    sendHtml(response, renderSessionsHtml(rows, { project: options.project }))
+  }
+
+  async function sessionListJson(url: URL, response: ServerResponse) {
+    if (!options.sessions) {
+      notFound(response, "the session list is not enabled")
+      return
+    }
+    const rows = await options.sessions(sessionParam(url.searchParams))
+    sendJson(response, { project: options.project, generatedAt: Date.now(), sessions: rows })
   }
 
   async function snapshot(url: URL, response: ServerResponse) {
@@ -339,6 +364,66 @@ function notFound(response: ServerResponse, message: string) {
   response.writeHead(404, { "content-type": "text/plain; charset=utf-8" })
   response.end(`visual: ${message}\n`)
 }
+
+/**
+ * A page-shaped 404. The plain-text one is right for an API route and a dead
+ * end for a person: every link they might have is the picker or the latest
+ * session, so both are on it.
+ */
+function notFoundPage(response: ServerResponse, message: string) {
+  response.writeHead(404, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  })
+  response.end(
+    NOT_FOUND_TEMPLATE.replaceAll("__MESSAGE__", () => escapeHtml(message)),
+  )
+}
+
+const NOT_FOUND_TEMPLATE = String.raw`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Not found · opencode-visual</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; place-items: center; padding: 24px;
+    background: radial-gradient(900px 500px at 20% -10%, #16233a 0%, transparent 60%), #0a0d14;
+    color: #e6edf7;
+    font: 13px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif;
+  }
+  main { max-width: 520px; }
+  .brand { color: #6b7890; font-size: 11.5px; letter-spacing: .3px; text-transform: uppercase; }
+  h1 { font-size: 19px; font-weight: 650; margin: 6px 0 8px; }
+  p { color: #8b98b0; margin: 0 0 18px; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: #b6c2d6; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  a {
+    color: #e6edf7; text-decoration: none; font-size: 12px;
+    padding: 8px 13px; border-radius: 8px; border: 1px solid #232c3b; background: #161d29;
+  }
+  a:hover { border-color: #7aa2f7; }
+  a.primary { background: #23304a; border-color: #3a4b6b; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">opencode-visual</div>
+  <h1>Nothing to draw here</h1>
+  <p><code>__MESSAGE__</code></p>
+  <div class="actions">
+    <a class="primary" href="/sessions">Browse sessions</a>
+    <a href="/">Latest session</a>
+  </div>
+</main>
+</body>
+</html>
+`
 
 function renderAsciiText(graph: SessionGraph): string {
   const lines = [graph.root.title, ""]

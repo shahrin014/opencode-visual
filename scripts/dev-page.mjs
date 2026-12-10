@@ -9,6 +9,7 @@
 // Flags: --port <n> (default 4319), --no-grow (no fixture churn).
 import { createServer as createViteServer } from "vite"
 import { collectAnatomy, collectGraph } from "../src/collect.ts"
+import { sessionRows } from "../src/sessions.ts"
 import { startGraphServer } from "../src/web.ts"
 import { messages, rootID, sessions } from "../demo/fixture.ts"
 import { TEST_MODEL } from "../demo/models.ts"
@@ -46,6 +47,7 @@ const server = await startGraphServer({
   build,
   buildContext,
   fallbackSession: async () => rootID,
+  sessions: async () => sessionRows(allSessions(), { statusOf }),
   // Vite serves the modules; the page's HTML still comes from the renderers.
   page: () => '<script type="module" src="/@vite/client"></script>\n<script type="module" src="/main.js"></script>',
   contextPage: () => '<script type="module" src="/@vite/client"></script>\n<script type="module" src="/anatomy.js"></script>',
@@ -62,6 +64,7 @@ const server = await startGraphServer({
 
 console.log(`[visual:dev] page     ${server.url}/`)
 console.log(`[visual:dev] context  ${server.url}/context`)
+console.log(`[visual:dev] sessions ${server.url}/sessions`)
 console.log(`[visual:dev] editing  src/page/** and src/components/** reload the browser`)
 if (grow) console.log("[visual:dev] a fixture subagent arrives every 6s (--no-grow to stop)")
 

@@ -1,5 +1,5 @@
 import type { Anatomy } from "./anatomy.ts"
-import { escapeHtml, safeJson } from "./export.ts"
+import { VIEW_CSS, allSessionsLink, escapeHtml, safeJson, viewNav } from "./export.ts"
 
 /**
  * The token-anatomy page is a thin shell around `<visual-token-anatomy>`.
@@ -50,6 +50,11 @@ export function renderAnatomyHtml(snapshot: AnatomySnapshot, options: AnatomyHtm
   return HTML_TEMPLATE.replace("/*__PAGE__*/", () => page)
     .replace("/*__DATA__*/null", () => safeJson(snapshot))
     .replace("/*__LIVE__*/null", () => live)
+    .replace("/*__VIEW_CSS__*/", () => VIEW_CSS)
+    .replace("__VIEW_NAV__", () =>
+      viewNav({ sessionID: snapshot.sessionID, view: "context", live: options.live !== undefined }),
+    )
+    .replace("__SESSIONS_LINK__", () => allSessionsLink(options.live !== undefined))
     .replaceAll("__TITLE__", () => escapeHtml(snapshot.title))
     .replaceAll("__SESSION_URL__", () => escapeHtml(session))
     .replaceAll("__SESSION__", () => escapeHtml(snapshot.sessionID))
@@ -64,7 +69,14 @@ const HTML_TEMPLATE = String.raw`<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>__TITLE__ · token anatomy</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --panel-2: #161d29;
+    --border: #232c3b;
+    --text: #e6edf7;
+    --muted: #8b98b0;
+    --accent: #7aa2f7;
+  }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
@@ -114,16 +126,18 @@ const HTML_TEMPLATE = String.raw`<!doctype html>
   noscript {
     display: grid; place-items: center; height: 100%; color: #8b98b0;
   }
+  /*__VIEW_CSS__*/
 </style>
 </head>
 <body>
 <nav>
   <a class="brand" href="/context?session=__SESSION_URL__">opencode-visual <span>· token anatomy</span></a>
+  __VIEW_NAV__
   <span class="crumb title" title="__TITLE__">__TITLE__</span>
   <span class="crumb">__PROJECT__ · __GENERATED__</span>
   <span class="spacer"></span>
+  __SESSIONS_LINK__
   <span id="live" class="live" hidden><i></i><span id="live-text">connecting…</span></span>
-  <a class="link" href="/?session=__SESSION_URL__" title="Back to the session tree">session tree</a>
 </nav>
 <main>
   <visual-token-anatomy id="anatomy"></visual-token-anatomy>

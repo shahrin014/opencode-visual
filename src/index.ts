@@ -7,6 +7,7 @@ import { loadAnatomyPage, loadPage } from "./page-bundle.ts"
 import { exportFileName, renderHtml, renderMermaid } from "./export.ts"
 import { type SessionGraph, formatCost, formatTokens, totalTokens } from "./model.ts"
 import { type GraphServer, startGraphServer } from "./web.ts"
+import { type PickableSession, sessionRows } from "./sessions.ts"
 import { parseWebConfig } from "./config.ts"
 
 type Format = "ascii" | "html" | "mermaid"
@@ -259,6 +260,15 @@ export default Plugin.define({
           },
           page: () => loadPage(),
           contextPage: () => loadAnatomyPage(),
+          sessions: async (sessionID) => {
+            // List the named session's own project, so a link from another
+            // location does not silently show this one's sessions.
+            const directory = sessionID ? await directoryOf(sessionID) : ctx.location.directory
+            const page = await ctx.session.list({ directory, limit: 200 })
+            return sessionRows(page.data as unknown as PickableSession[], {
+              statusOf: (id) => (running.has(id) ? "busy" : "idle"),
+            })
+          },
           project: ctx.location.project.canonical,
           log: (message) => console.log(message),
         })

@@ -113,9 +113,15 @@ function update(source, animate) {
   nodeEnter.select(".fold").append("text").attr("class", "badge-text").attr("x", NODE_W).attr("y", 4).attr("text-anchor", "middle");
 
   const all = nodeEnter.merge(node);
-  all.transition().duration(duration)
-    .attr("transform", (d) => "translate(" + d.y + "," + d.x + ")")
-    .attr("opacity", 1);
+  // The first draw has no animation: positions are final immediately, so a fit
+  // measured right after it sees the real bounds instead of a stack at (0,0).
+  if (duration === 0) {
+    all.attr("transform", (d) => "translate(" + d.y + "," + d.x + ")").attr("opacity", 1);
+  } else {
+    all.transition().duration(duration)
+      .attr("transform", (d) => "translate(" + d.y + "," + d.x + ")")
+      .attr("opacity", 1);
+  }
 
   all.select(".title").text((d) => clamp(d.data.title, 32));
   all.select(".sub").text((d) => [d.data.agent, d.data.model].filter(Boolean).join(" · ") || d.data.edge);
@@ -130,23 +136,25 @@ function update(source, animate) {
     .attr("opacity", 0).remove();
 
   const link = linkLayer.selectAll("path.link").data(links, (d) => d.target.id);
+  const origin = { x: source.x0 || 0, y: source.y0 || 0 };
 
-  link.enter().insert("path", "g")
+  const linkEnter = link.enter().insert("path", "g")
     .attr("class", (d) => "link" + (d.target.data.edge === "fork" ? " fork" : ""))
-    .attr("d", () => {
-      const origin = { x: source.x0 || 0, y: source.y0 || 0 };
-      return curve({ source: origin, target: origin });
-    })
-    .transition().duration(duration)
-    .attr("d", (d) => curve({ source: d.source, target: d.target }));
+    .attr("d", () => curve({ source: origin, target: origin }));
 
-  link.transition().duration(duration)
-    .attr("class", (d) => "link" + (d.target.data.edge === "fork" ? " fork" : ""))
-    .attr("d", (d) => curve({ source: d.source, target: d.target }));
+  const linkAll = linkEnter.merge(link)
+    .attr("class", (d) => "link" + (d.target.data.edge === "fork" ? " fork" : ""));
 
-  link.exit().transition().duration(duration)
-    .attr("d", () => curve({ source: source, target: source }))
-    .remove();
+  if (duration === 0) {
+    linkAll.attr("d", (d) => curve({ source: d.source, target: d.target }));
+    link.exit().remove();
+  } else {
+    linkAll.transition().duration(duration)
+      .attr("d", (d) => curve({ source: d.source, target: d.target }));
+    link.exit().transition().duration(duration)
+      .attr("d", () => curve({ source: source, target: source }))
+      .remove();
+  }
 
   nodes.each((d) => { d.x0 = d.x; d.y0 = d.y; });
 }
@@ -189,7 +197,7 @@ function showTooltip(event, d) {
 function hideTooltip() { tooltip.classList.remove("show"); }
 function escapeText(text) { return String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
-function fit() {
+function fit(animate = true) {
   const bounds = viewport.node().getBBox();
   const width = svg.node().clientWidth;
   const height = svg.node().clientHeight;
@@ -199,7 +207,8 @@ function fit() {
     .translate(width / 2 - scale * (bounds.x + bounds.width / 2), height / 2 - scale * (bounds.y + bounds.height / 2))
     .scale(scale);
   currentTransform = transform;
-  svg.transition().duration(450).call(zoom.transform, transform);
+  if (animate) svg.transition().duration(450).call(zoom.transform, transform);
+  else svg.call(zoom.transform, transform);
 }
 
 function setAll(collapsed) {
@@ -212,8 +221,17 @@ function setAll(collapsed) {
   setTimeout(fit, 320);
 }
 
-document.getElementById("expand").onclick = () => setAll(false);
-document.getElementById("collapse").onclick = () => setAll(true);
+// One button for both directions: its label says what the click will do.
+const expandButton = document.getElementById("expand");
+const foldedAny = () => root.descendants().some((d) => d._children);
+function syncExpandLabel() { expandButton.textContent = foldedAny() ? "Collapse all" : "Expand all"; }
+function toggleAll() {
+  const collapse = !foldedAny();
+  setAll(collapse);
+  syncExpandLabel();
+}
+
+document.getElementById("expand").onclick = () => toggleAll();
 document.getElementById("fit").onclick = fit;
 document.getElementById("download").onclick = () => {
   const bounds = viewport.node().getBBox();
@@ -260,6 +278,29 @@ search.addEventListener("keydown", (event) => {
   svg.transition().duration(400).call(zoom.transform, transform);
 });
 
+// Keyboard: the same moves the header offers, for a page that is mostly canvas.
+// Ignored while a field is focused, so typing a session name stays typing.
+const live = window.__LIVE__;
+const sessionID = snapshot.rootID;
+document.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.target.closest?.("input, textarea, [contenteditable]")) {
+    if (event.key === "Escape") event.target.blur();
+    return;
+  }
+  const go = (path) => { location.href = path + "?session=" + encodeURIComponent(sessionID); };
+  switch (event.key) {
+    case "/": event.preventDefault(); search.focus(); search.select(); break;
+    case "f": fit(); break;
+    case "e": setAll(false); syncExpandLabel(); break;
+    case "c": setAll(true); syncExpandLabel(); break;
+    case "s": if (live) go("/sessions"); break;
+    case "1": if (live) go("/"); break;
+    case "2": if (live) go("/context"); break;
+    case "Escape": hideTooltip(); search.value = ""; runSearch(""); break;
+  }
+});
+
 /** Replace the drawn tree with a new snapshot, keeping folds, zoom and search. */
 function applySnapshot(next) {
   if (!next || !next.root) return;
@@ -269,6 +310,7 @@ function applySnapshot(next) {
   // New sessions arrive folded open, but keep the view where the user left it.
   update(root);
   updateStats(next);
+  syncExpandLabel();
   if (search.value.trim()) runSearch(search.value);
   // Only refit when the tree grew, so a running session does not move the view.
   const grew = root.descendants().some((node) => !before.has(node.data.id));
@@ -291,13 +333,14 @@ function updateStats(next) {
 }
 
 update(root, false);
-// The first layout animates node positions in; fit once it has settled.
+// The first layout is already at its final positions, so fit now rather than
+// waiting for an animation; the later calls absorb font and header reflow.
+fit(false);
 setTimeout(fit, 420);
 setTimeout(fit, 900);
 window.addEventListener("resize", () => { clearTimeout(window.__fitTimer); window.__fitTimer = setTimeout(fit, 200); });
 
 // Live mode: a server streams a snapshot whenever the session changes.
-const live = window.__LIVE__;
 const pill = document.getElementById("live");
 const pillText = document.getElementById("live-text");
 if (live && window.EventSource && pill) {

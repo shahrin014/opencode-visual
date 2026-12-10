@@ -89,6 +89,11 @@ export function renderHtml(graph: SessionGraph, options: HtmlOptions = {}): stri
   return HTML_TEMPLATE.replace("/*__PAGE__*/", () => page)
     .replace("/*__DATA__*/null", () => safeJson(snapshot))
     .replace("/*__LIVE__*/null", () => live)
+    .replace("/*__VIEW_CSS__*/", () => VIEW_CSS)
+    .replace("__VIEW_NAV__", () =>
+      viewNav({ sessionID: options.sessionID ?? graph.root.id, view: "tree", live: options.live !== undefined }),
+    )
+    .replace("__SESSIONS_LINK__", () => allSessionsLink(options.live !== undefined))
     .replaceAll("__TITLE__", () => escapeHtml(title))
     .replaceAll("__SESSION__", () => escapeHtml(options.sessionID ?? graph.root.id))
     .replaceAll("__PROJECT__", () => escapeHtml(options.project ?? ""))
@@ -195,6 +200,59 @@ export function safeJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026")
 }
 
+/** Which of the two live views a page is. */
+export type ViewKind = "tree" | "context"
+
+/**
+ * The switch between the session tree and the token anatomy, shared by both
+ * pages. It carries `?session=`, so changing views keeps the session you were
+ * reading. Returns nothing for a self-contained export: the anatomy page is
+ * served, not embedded, so a link would be dead on disk.
+ */
+export function viewNav(options: {
+  readonly sessionID: string
+  readonly view: ViewKind
+  readonly live?: boolean
+}): string {
+  if (!options.live) return ""
+  const session = encodeURIComponent(options.sessionID)
+  const link = (view: ViewKind, label: string, key: string) =>
+    `<a class="view" role="tab"${view === options.view ? ' aria-current="page"' : ""} title="${label} (${key})" href="${view === "tree" ? "/" : "/context"}?session=${session}">${label}</a>`
+  return `<nav class="views" role="tablist" aria-label="Views">${link("tree", "Session tree", "1")}${link("context", "Token anatomy", "2")}</nav>`
+}
+
+/** Styles for {@link viewNav}; both page templates define the same tokens. */
+export const VIEW_CSS = String.raw`
+  .views {
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 3px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .views .view {
+    padding: 4px 11px; border-radius: 999px;
+    color: var(--muted); text-decoration: none; font-size: 11.5px; white-space: nowrap;
+  }
+  .views .view:hover { color: var(--text); }
+  .views .view[aria-current="page"] {
+    background: #23304a; color: var(--text); box-shadow: inset 0 0 0 1px #3a4b6b;
+  }
+  .views .view:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sessions-link {
+    color: var(--muted); text-decoration: none; font-size: 11.5px; white-space: nowrap;
+    padding: 5px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-2);
+  }
+  .sessions-link:hover { color: var(--text); border-color: var(--accent); }
+  .sessions-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+`
+
+/** The way back to the picker. Empty for a self-contained export, which has no routes. */
+export function allSessionsLink(live: boolean | undefined): string {
+  return live
+    ? `<a class="sessions-link" href="/sessions" title="All sessions in this project (s)">sessions</a>`
+    : ""
+}
+
 const HTML_TEMPLATE = String.raw`<!doctype html>
 <html lang="en">
 <head>
@@ -228,28 +286,28 @@ const HTML_TEMPLATE = String.raw`<!doctype html>
     overflow: hidden;
   }
   header {
-    display: flex; align-items: center; gap: 18px;
-    padding: 14px 20px;
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 16px;
     border-bottom: 1px solid var(--border);
     background: color-mix(in srgb, var(--panel) 88%, transparent);
     backdrop-filter: blur(10px);
     flex-wrap: wrap;
   }
-  .brand { display: flex; flex-direction: column; gap: 2px; min-width: 220px; }
-  .brand h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .2px; }
-  .brand .sub { color: var(--muted); font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .brand { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 360px; }
+  .brand h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .brand .sub { color: var(--muted); font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-right: auto; }
   .chip {
     display: inline-flex; align-items: baseline; gap: 6px;
-    padding: 5px 10px; border-radius: 999px;
+    padding: 4px 9px; border-radius: 999px;
     background: var(--panel-2); border: 1px solid var(--border);
-    font-size: 11.5px; color: var(--muted);
+    font-size: 11px; color: var(--muted);
   }
   .chip b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
   .spacer { flex: 1; }
   .search { position: relative; }
   .search input {
-    width: 240px; padding: 7px 10px 7px 30px;
+    width: 180px; padding: 7px 10px 7px 30px;
     border-radius: 8px; border: 1px solid var(--border);
     background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px;
     outline: none;
@@ -319,30 +377,30 @@ const HTML_TEMPLATE = String.raw`<!doctype html>
   #tooltip .tools { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
   #tooltip .tag { padding: 1px 6px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--border); }
   #tooltip .tag.err { color: var(--error); border-color: #f8514955; }
+  /*__VIEW_CSS__*/
 </style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <h1>__TITLE__</h1>
-    <div class="sub">session __SESSION__ __PROJECT__ · __GENERATED__</div>
+    <h1 title="__TITLE__">__TITLE__</h1>
+    <div class="sub" title="session __SESSION__ __PROJECT__ · __GENERATED__">session __SESSION__ __PROJECT__ · __GENERATED__</div>
   </div>
+  __VIEW_NAV__
   <div class="chips">
-    <span class="chip"><b id="stat-sessions">__SESSIONS__</b> sessions</span>
-    <span class="chip"><b id="stat-subagents">__SUBAGENTS__</b> subagents</span>
+    <span class="chip"><b id="stat-sessions">__SESSIONS__</b> sessions · <b id="stat-subagents">__SUBAGENTS__</b> subagents</span>
     <span class="chip"><b id="stat-tools">__TOOLS__</b> tool calls</span>
     <span class="chip"><b id="stat-cost">__COST__</b> cost</span>
     <span class="chip"><b id="stat-tokens">__TOKENS__</b> tokens</span>
   </div>
-  <div class="spacer"></div>
+  __SESSIONS_LINK__
   <div id="live" class="live" hidden><i></i><span id="live-text">connecting…</span></div>
   <div class="search">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
-    <input id="search" type="search" placeholder="Find session, agent, or tool…" autocomplete="off" spellcheck="false" />
+    <input id="search" type="search" placeholder="Find session, agent, tool…" autocomplete="off" spellcheck="false" />
   </div>
-  <button id="expand" title="Expand every branch">Expand all</button>
-  <button id="collapse" title="Collapse to the root">Collapse all</button>
-  <button id="fit" title="Fit the graph in the window">Fit</button>
+  <button id="expand" title="Expand or collapse every branch (e / c)">Expand all</button>
+  <button id="fit" title="Fit the graph in the window (f)">Fit</button>
   <button id="download" title="Download this graph as SVG">SVG</button>
 </header>
 <main>

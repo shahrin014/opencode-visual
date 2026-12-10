@@ -415,7 +415,9 @@ class VisualTokenAnatomy extends HTMLElement {
   #bindResize() {
     if (this.#resize) return
     this.#resize = new ResizeObserver(() => {
-      if (this.#data?.root && !this.#fitted) this.#fit("width")
+      // The layout depends on the width, so a resized window must refit even
+      // after the first draw: a stale transform clips the right-hand zone.
+      if (this.#data?.root) this.#fit("width")
     })
     this.#resize.observe(this.stage)
   }
@@ -438,7 +440,13 @@ class VisualTokenAnatomy extends HTMLElement {
     this.#draw(data)
     if (!this.#fitted) {
       this.#fitted = true
-      requestAnimationFrame(() => this.#fit("all"))
+      requestAnimationFrame(() => {
+        this.#fit("all")
+        // Text metrics and the host's layout can land one beat later. A fit
+        // measured too early leaves the file-system zone clipped, so measure
+        // again once the page has settled.
+        setTimeout(() => this.#fit("all"), 200)
+      })
     }
   }
 

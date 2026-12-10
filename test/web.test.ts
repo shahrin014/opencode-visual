@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { after, test } from "node:test"
 import { collectAnatomy, collectGraph } from "../src/collect.ts"
+import { sessionRows } from "../src/sessions.ts"
 import { startGraphServer } from "../src/web.ts"
 import { messages, rootID, sessions } from "../demo/fixture.ts"
 
@@ -23,6 +24,7 @@ const server = await startGraphServer({
   build,
   buildContext,
   fallbackSession: async () => rootID,
+  sessions: async () => sessionRows(allSessions(), { statusOf: () => "idle" }),
   page: () => '<script src="/page.js"></script>',
   contextPage: () => '<script src="/anatomy.js"></script>',
 })
@@ -72,6 +74,45 @@ test("the context page carries the anatomy and a second live stream", async () =
   assert.match(html, /<script src="\/anatomy\.js"><\/script>/)
   assert.ok(html.includes(`"/api/context/events?session=${rootID}"`), "the context page subscribes to its session")
   assert.match(html, new RegExp(`href="/\\?session=${rootID}"`), "it links back to the session tree")
+})
+
+test("the two views switch into each other without losing the session", async () => {
+  const page = await (await fetch(`${server.url}/?session=${rootID}`)).text()
+  assert.match(page, /class="views"/)
+  assert.ok(page.includes(`href="/?session=${rootID}"`), "the tree tab keeps the session")
+  assert.ok(page.includes(`href="/context?session=${rootID}"`), "the anatomy tab keeps the session")
+  assert.match(page, /aria-current="page"[^>]*>Session tree/)
+
+  const context = await (await fetch(`${server.url}/context?session=${rootID}`)).text()
+  assert.match(context, /aria-current="page"[^>]*>Token anatomy/)
+  assert.ok(context.includes(`href="/?session=${rootID}"`), "the tree is one click away")
+})
+
+test("the picker lists roots with both doors, and not their subagents", async () => {
+  const response = await fetch(`${server.url}/sessions`)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get("content-type") ?? "", /text\/html/)
+  const html = await response.text()
+  assert.ok(html.includes("Add a side-panel graph to opencode-visual"))
+  assert.ok(html.includes("4 subagents"), "a root says how big its tree is")
+  assert.ok(html.includes(`href="/?session=${rootID}"`))
+  assert.ok(html.includes(`href="/context?session=${rootID}"`))
+  assert.ok(!html.includes("ses_3ab88c11e0"), "a subagent is not listed as its own session")
+
+  const json = await (await fetch(`${server.url}/api/sessions`)).json()
+  assert.equal(json.sessions.length, 1)
+  assert.equal(json.sessions[0].id, rootID)
+  assert.equal(json.sessions[0].descendants, 4)
+})
+
+test("a page with no session is an HTML dead end with both ways out", async () => {
+  const response = await fetch(`${server.url}/?session=ses_nope`)
+  assert.equal(response.status, 404)
+  assert.match(response.headers.get("content-type") ?? "", /text\/html/)
+  const html = await response.text()
+  assert.ok(html.includes("ses_nope"), "it says which session was missing")
+  assert.ok(html.includes('href="/sessions"'), "it offers the picker")
+  assert.ok(html.includes('href="/"'), "it offers the latest session")
 })
 
 test("the anatomy endpoint reports the full distribution", async () => {
