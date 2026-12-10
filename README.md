@@ -86,6 +86,8 @@ The three pages are one product, not three URLs:
 - **`sessions`** opens the picker, which lists one row per root with its subagent count, cost, tokens, status and age.
   Each row opens either view directly. A subagent is not a row of its own: opening it shows the tree it belongs to.
   From a page with a missing session, the picker (and the latest session) is the way out instead of a bare 404.
+  The picker spans every location the server can read, and `/` means "the session that changed last", so one page
+  covers all your projects rather than only the directory OpenCode happened to load the plugin from.
 - **Keyboard**, since both views are mostly canvas: `1` tree, `2` anatomy, `s` sessions, `/` search, `f` fit,
   `e` / `c` expand or collapse all, `Escape` clears the search.
 
@@ -123,6 +125,11 @@ link, and stays a single portable file.
 `on` / `start` / `up` and `off` / `stop` / `down` are accepted; an unknown word prints the usage line instead of
 acting. Disabling the page outright is still a config matter (`OPENCODE_VISUAL_WEB=0` or `"web": false`), which
 `on` respects: it reports the config reason rather than overriding it.
+
+There is **one page per OpenCode process**. OpenCode loads the plugin once per location, so every location would
+otherwise fight over the port: the first binds it and the rest reuse it. If a *different* process already holds the
+default 4319, `on` (and startup) serve on an OS-assigned free port and say so — `status` always reports the URL that
+actually exists. An explicitly configured port is never silently changed; it reports the conflict instead.
 
 ## Token anatomy
 

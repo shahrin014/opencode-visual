@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { after, test } from "node:test"
 import { collectAnatomy, collectGraph } from "../src/collect.ts"
 import { sessionRows } from "../src/sessions.ts"
-import { startGraphServer } from "../src/web.ts"
+import { isAddressInUse, startGraphServer } from "../src/web.ts"
 import { messages, rootID, sessions } from "../demo/fixture.ts"
 
 /**
@@ -216,6 +216,18 @@ test("unknown sessions are 404 and other methods are 405", async () => {
   const post = await fetch(`${server.url}/api/graph`, { method: "POST" })
   assert.equal(post.status, 405)
   assert.equal(post.headers.get("allow"), "GET, HEAD")
+})
+
+test("a taken port is recognized from Node's code and Bun's message", () => {
+  const nodeError = Object.assign(new Error("listen EADDRINUSE: address already in use 127.0.0.1:4319"), {
+    code: "EADDRINUSE",
+  })
+  assert.equal(isAddressInUse(nodeError), true)
+  // OpenCode runs on Bun, which sends no code with this wording.
+  assert.equal(isAddressInUse(new Error("Failed to start server. Is port 4319 in use?")), true)
+  assert.equal(isAddressInUse("listen EADDRINUSE: address already in use"), true)
+  assert.equal(isAddressInUse(new Error("permission denied")), false)
+  assert.equal(isAddressInUse(undefined), false)
 })
 
 /** The next `snapshot` event on an SSE stream, skipping comments. */

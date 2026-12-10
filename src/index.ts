@@ -6,9 +6,9 @@ import { type RawSession, collectAnatomy, collectGraph } from "./collect.ts"
 import { loadAnatomyPage, loadPage } from "./page-bundle.ts"
 import { exportFileName, renderHtml, renderMermaid } from "./export.ts"
 import { type SessionGraph, formatCost, formatTokens, totalTokens } from "./model.ts"
-import { type GraphServer, startGraphServer } from "./web.ts"
+import { type GraphServer, isAddressInUse, startGraphServer } from "./web.ts"
 import { type PickableSession, sessionRows } from "./sessions.ts"
-import { parseServerCommand, parseWebConfig } from "./config.ts"
+import { DEFAULT_PORT, parseServerCommand, parseWebConfig } from "./config.ts"
 
 type Format = "ascii" | "html" | "mermaid"
 
@@ -39,9 +39,28 @@ const TREE_EVENTS = new Set([
   "session.step.ended",
 ])
 
+/**
+ * One live page per OpenCode process.
+ *
+ * OpenCode sets a plugin up once per location, and every setup would try to
+ * bind the same port: the first one wins and the rest read as "port in use".
+ * The listener lives here instead, so later locations reuse it rather than
+ * failing, and `/visual-server` reports the URL that actually exists.
+ */
+interface LivePage {
+  server?: GraphServer
+  /** The setup that bound the listener; only it closes the page on unload. */
+  owner?: symbol
+}
+
+const LIVE_PAGE_KEY = Symbol.for("opencode-visual.live-page")
+const registry = globalThis as unknown as Record<symbol, unknown>
+const livePage = ((registry[LIVE_PAGE_KEY] ??= {}) as LivePage)
+
 export default Plugin.define({
   id: "visual",
   async setup(ctx) {
+    const location = Symbol("location")
     // The server has no live status API, so track executions from the event
     // stream. Sessions that finished before this plugin loaded read as idle.
     const running = new Set<string>()
@@ -175,7 +194,7 @@ export default Plugin.define({
         return [
           `Wrote ${file}`,
           `${graph.totals.sessions} sessions · ${graph.totals.subagents} subagents · ${graph.totals.tools} tool calls · ${formatCost(graph.totals.cost)} · ${formatTokens(totalTokens(graph.totals.tokens))} tokens`,
-          ...(server ? [`Live in a browser: ${liveURL(server, graph.root.id)}`] : []),
+          ...(livePage.server ? [`Live in a browser: ${liveURL(livePage.server, graph.root.id)}`] : []),
           "Open it in a browser: click a node to fold, scroll to zoom, drag to pan.",
         ].join("\n")
       }
@@ -222,7 +241,7 @@ export default Plugin.define({
             metadata: {
               format,
               sessionID,
-              ...(server ? { url: liveURL(server, sessionID) } : {}),
+              ...(livePage.server ? { url: liveURL(livePage.server, sessionID) } : {}),
             },
           }
         },
@@ -231,12 +250,23 @@ export default Plugin.define({
 
     // The live page is optional; it fails soft so a busy port never breaks the
     // plugin's other parts. It starts with the plugin and `/visual-server` can
-    // close or reopen the listener without restarting OpenCode.
-    let server: GraphServer | undefined
-    /** Why the last start attempt failed, so `status` can explain itself. */
+    // close or reopen the listener without restarting OpenCode. The listener
+    // itself is shared by every location in this process (see `LivePage`).
+    /** Why this location's last start attempt failed, so `status` can explain itself. */
     let problem: string | undefined
 
+    /** Roots and totals across every location this server can read. */
+    const visibleSessions = async (limit: number) => {
+      const page = await ctx.session.list({ limit, order: "desc" })
+      return page.data as unknown as RawSession[]
+    }
+
     const startLivePage = async (): Promise<string> => {
+      if (livePage.server) {
+        problem = undefined
+        return `Already running: ${livePage.server.url}`
+      }
+
       const web = parseWebConfig(ctx.options, process.env)
       if (web.problem) {
         problem = web.problem
@@ -246,53 +276,74 @@ export default Plugin.define({
         problem = "disabled by config"
         return "Not started: the page is disabled by OPENCODE_VISUAL_WEB or options.web."
       }
-      if (server) return `Already running: ${server.url}`
-      try {
-        server = await startGraphServer({
-          host: web.host,
-          port: web.port,
-          build: (sessionID) => collect(sessionID),
-          buildContext: (sessionID) => collectContext(sessionID),
-          fallbackSession: async () => {
-            const page = await ctx.session.list({ directory: ctx.location.directory, limit: 50 })
-            const sessions = page.data as unknown as RawSession[]
-            const root = sessions.find((session) => !session.parentID) ?? sessions[0]
-            return root?.id
-          },
-          page: () => loadPage(),
-          contextPage: () => loadAnatomyPage(),
-          sessions: async (sessionID) => {
-            // List the named session's own project, so a link from another
-            // location does not silently show this one's sessions.
-            const directory = sessionID ? await directoryOf(sessionID) : ctx.location.directory
-            const page = await ctx.session.list({ directory, limit: 200 })
-            return sessionRows(page.data as unknown as PickableSession[], {
-              statusOf: (id) => (running.has(id) ? "busy" : "idle"),
-            })
-          },
-          project: ctx.location.project.canonical,
-          log: (message) => console.log(message),
-        })
-        problem = undefined
-        console.log(`[visual] live graph: ${server.url}`)
-        return `Running: ${server.url}`
-      } catch (error) {
-        problem = String(error)
-        console.log(`[visual] live graph disabled: ${problem}`)
-        return `Not started: ${problem}`
+
+      const options = {
+        host: web.host,
+        build: (sessionID: string) => collect(sessionID),
+        buildContext: (sessionID: string) => collectContext(sessionID),
+        fallbackSession: async () => {
+          // The whole machine, not this location: one server can host several
+          // projects, and "latest" should mean the newest session anyone ran.
+          // A subagent id is fine — the graph roots itself at its ancestor.
+          const sessions = await visibleSessions(1)
+          return sessions[0]?.id
+        },
+        page: () => loadPage(),
+        contextPage: () => loadAnatomyPage(),
+        sessions: async (sessionID: string | undefined) => {
+          // A named session scopes the picker to its own project, so a link
+          // from elsewhere does not silently show this one's sessions.
+          const directory = sessionID ? await directoryOf(sessionID) : undefined
+          const page = await ctx.session.list({ directory, limit: 200, order: "desc" })
+          return sessionRows(page.data as unknown as PickableSession[], {
+            statusOf: (id) => (running.has(id) ? "busy" : "idle"),
+          })
+        },
+        project: ctx.location.project.canonical,
+        log: (message: string) => console.log(message),
       }
+
+      try {
+        livePage.server = await startGraphServer({ ...options, port: web.port })
+      } catch (error) {
+        const taken = isAddressInUse(error)
+        if (!taken || web.port !== DEFAULT_PORT) {
+          problem = taken ? `port ${web.port} is already in use` : String(error)
+          console.log(`[visual] live graph disabled: ${problem}`)
+          return `Not started: ${problem}`
+        }
+        // Another OpenCode process holds the default port. Take any free one so
+        // this process still has a page instead of none; the URL says so.
+        try {
+          livePage.server = await startGraphServer({ ...options, port: 0 })
+        } catch (retry) {
+          problem = String(retry)
+          console.log(`[visual] live graph disabled: ${problem}`)
+          return `Not started: ${problem}`
+        }
+        livePage.owner = location
+        problem = `${DEFAULT_PORT} is held by another process`
+        console.log(`[visual] live graph: ${livePage.server.url} (${problem})`)
+        return `Running: ${livePage.server.url} (${problem}; using a free port)`
+      }
+
+      livePage.owner = location
+      problem = undefined
+      console.log(`[visual] live graph: ${livePage.server.url}`)
+      return `Running: ${livePage.server.url}`
     }
 
     const stopLivePage = async (): Promise<string> => {
+      const server = livePage.server
       if (!server) return "Not running."
-      const url = server.url
       await server.close()
-      server = undefined
-      return `Stopped: ${url} no longer listens.`
+      livePage.server = undefined
+      livePage.owner = undefined
+      return `Stopped: ${server.url} no longer listens.`
     }
 
     const livePageStatus = (): string => {
-      if (server) return `Running: ${server.url}`
+      if (livePage.server) return `Running: ${livePage.server.url}`
       const web = parseWebConfig(ctx.options, process.env)
       if (web.problem) return `Not running: ${web.problem}.`
       if (!web.enabled) return "Not running: disabled by OPENCODE_VISUAL_WEB or options.web."
@@ -323,18 +374,25 @@ export default Plugin.define({
 
     let timer: ReturnType<typeof setTimeout> | undefined
     function scheduleBroadcast() {
-      if (!server || timer) return
+      if (!livePage.server || timer) return
       // Coalesce bursts: a running step emits many events per second.
       timer = setTimeout(() => {
         timer = undefined
-        void server?.broadcast()
+        void livePage.server?.broadcast()
       }, 450)
     }
 
     return () => {
       controller.abort()
       if (timer) clearTimeout(timer)
-      void server?.close()
+      // Only the setup that bound the listener may close it; another location
+      // in this process (or a reload of this one) must not kill the page.
+      if (livePage.owner === location) {
+        const server = livePage.server
+        livePage.server = undefined
+        livePage.owner = undefined
+        void server?.close()
+      }
     }
   },
 })

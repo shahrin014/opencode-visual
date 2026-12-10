@@ -341,6 +341,19 @@ export function sessionParam(params: URLSearchParams): string | undefined {
   return named === "" ? undefined : named
 }
 
+/**
+ * Whether a listen failure means the address is taken.
+ *
+ * Node reports `code: "EADDRINUSE"`; Bun (the runtime OpenCode ships) reports a
+ * plain "Failed to start server. Is port 4319 in use?" with no code, so the
+ * message is part of the contract too.
+ */
+export function isAddressInUse(error: unknown): boolean {
+  const code = (error as { readonly code?: unknown } | undefined)?.code
+  if (code === "EADDRINUSE") return true
+  return /EADDRINUSE|address already in use|port \d+ in use/i.test(String(error))
+}
+
 function sendHtml(response: ServerResponse, html: string) {
   response.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
