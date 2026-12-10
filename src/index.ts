@@ -87,7 +87,12 @@ export default Plugin.define({
     }
 
     const readTreeNow = async (sessionID: string): Promise<TreeReading | undefined> => {
-      const page = await ctx.session.list({ directory: ctx.location.directory, limit: 200 })
+      // One server can span several roots (the web app does), and `list` filters
+      // by directory. List the session's own directory, not the server's
+      // default, or a session from another root reads as missing. On a
+      // single-root server the two are the same.
+      const directory = await directoryOf(sessionID)
+      const page = await ctx.session.list({ directory, limit: 200 })
       const sessions = page.data as unknown as RawSession[]
       const statusOf = (id: string) => (running.has(id) ? ("busy" as const) : ("idle" as const))
 
@@ -125,6 +130,16 @@ export default Plugin.define({
     }
 
     const collect = async (sessionID: string): Promise<SessionGraph | undefined> => (await readTree(sessionID))?.graph
+
+    /** The directory that owns a session, so a multi-root server can list it. */
+    const directoryOf = async (sessionID: string): Promise<string> => {
+      try {
+        const session = await ctx.session.get({ sessionID })
+        return session.location?.directory ?? ctx.location.directory
+      } catch {
+        return ctx.location.directory
+      }
+    }
 
     const collectContext = async (sessionID: string) => {
       const tree = await readTree(sessionID)
