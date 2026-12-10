@@ -92,3 +92,28 @@ function readPort(value: unknown): number | undefined {
   if (!Number.isInteger(number) || number < 0 || number > 65_535) return undefined
   return number
 }
+
+/** What `/visual-server` was asked to do. */
+export type ServerCommand = "on" | "off" | "status"
+
+const SERVER_VERBS: Readonly<Record<string, ServerCommand>> = {
+  on: "on",
+  start: "on",
+  up: "on",
+  enable: "on",
+  off: "off",
+  stop: "off",
+  down: "off",
+  disable: "off",
+  status: "status",
+  state: "status",
+  "": "status",
+}
+
+/**
+ * The verb of `/visual-server …`. Undefined means "show the usage line": an
+ * unknown word is more likely a mistake than a request to restart the page.
+ */
+export function parseServerCommand(text: string | undefined): ServerCommand | undefined {
+  return SERVER_VERBS[(text ?? "").trim().toLowerCase()]
+}

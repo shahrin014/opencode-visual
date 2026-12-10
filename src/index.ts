@@ -8,7 +8,7 @@ import { exportFileName, renderHtml, renderMermaid } from "./export.ts"
 import { type SessionGraph, formatCost, formatTokens, totalTokens } from "./model.ts"
 import { type GraphServer, startGraphServer } from "./web.ts"
 import { type PickableSession, sessionRows } from "./sessions.ts"
-import { parseWebConfig } from "./config.ts"
+import { parseServerCommand, parseWebConfig } from "./config.ts"
 
 type Format = "ascii" | "html" | "mermaid"
 
@@ -229,23 +229,24 @@ export default Plugin.define({
       })
     })
 
-    await ctx.command.transform((editor) => {
-      editor.add({
-        name: "visual-export",
-        description: "Write an interactive HTML diagram of this session and its subagents",
-        execute: async ({ sessionID }) => {
-          const content = await build(sessionID, "html")
-          await ctx.session.synthetic({ sessionID, text: content })
-        },
-      })
-    })
-
     // The live page is optional; it fails soft so a busy port never breaks the
-    // plugin's other parts.
-    const web = parseWebConfig(ctx.options, process.env)
+    // plugin's other parts. It starts with the plugin and `/visual-server` can
+    // close or reopen the listener without restarting OpenCode.
     let server: GraphServer | undefined
-    if (web.problem) console.log(`[visual] live graph disabled: ${web.problem}`)
-    if (web.enabled && !web.problem) {
+    /** Why the last start attempt failed, so `status` can explain itself. */
+    let problem: string | undefined
+
+    const startLivePage = async (): Promise<string> => {
+      const web = parseWebConfig(ctx.options, process.env)
+      if (web.problem) {
+        problem = web.problem
+        return `Not started: ${web.problem}.`
+      }
+      if (!web.enabled) {
+        problem = "disabled by config"
+        return "Not started: the page is disabled by OPENCODE_VISUAL_WEB or options.web."
+      }
+      if (server) return `Already running: ${server.url}`
       try {
         server = await startGraphServer({
           host: web.host,
@@ -272,11 +273,53 @@ export default Plugin.define({
           project: ctx.location.project.canonical,
           log: (message) => console.log(message),
         })
-        console.log(`[visual] live graph: ${liveURL(server)}`)
+        problem = undefined
+        console.log(`[visual] live graph: ${server.url}`)
+        return `Running: ${server.url}`
       } catch (error) {
-        console.log(`[visual] live graph disabled: ${String(error)}`)
+        problem = String(error)
+        console.log(`[visual] live graph disabled: ${problem}`)
+        return `Not started: ${problem}`
       }
     }
+
+    const stopLivePage = async (): Promise<string> => {
+      if (!server) return "Not running."
+      const url = server.url
+      await server.close()
+      server = undefined
+      return `Stopped: ${url} no longer listens.`
+    }
+
+    const livePageStatus = (): string => {
+      if (server) return `Running: ${server.url}`
+      const web = parseWebConfig(ctx.options, process.env)
+      if (web.problem) return `Not running: ${web.problem}.`
+      if (!web.enabled) return "Not running: disabled by OPENCODE_VISUAL_WEB or options.web."
+      if (problem) return `Not running: ${problem}`
+      return `Not running. /visual-server on starts it on ${web.host}:${web.port}.`
+    }
+
+    await startLivePage()
+
+    await ctx.command.transform((editor) => {
+      editor.add({
+        name: "visual-server",
+        description: "Start, stop, or check the live graph page (/visual-server on | off | status)",
+        execute: async ({ prompt, sessionID }) => {
+          const verb = parseServerCommand(prompt.text)
+          const text =
+            verb === "on"
+              ? await startLivePage()
+              : verb === "off"
+                ? await stopLivePage()
+                : verb === "status"
+                  ? livePageStatus()
+                  : "Usage: /visual-server on | off | status"
+          await ctx.session.synthetic({ sessionID, text })
+        },
+      })
+    })
 
     let timer: ReturnType<typeof setTimeout> | undefined
     function scheduleBroadcast() {

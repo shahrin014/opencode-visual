@@ -9,7 +9,7 @@ One package, three parts, all built from the same graph model:
 
 | Part | Export | Where it runs | What it adds |
 | --- | --- | --- | --- |
-| Server | `.` | OpenCode server | `visual_diagram` tool (`ascii`, `mermaid`, `html`), a `visual-export` command, and the live page in a browser |
+| Server | `.` | OpenCode server | `visual_diagram` tool (`ascii`, `mermaid`, `html`), `/visual-server` to control the live page, and the page itself |
 | TUI | `./tui` | Terminal | `session.panel` diagram, `/visual`, `t e f q r` keys, local HTML export |
 | GUI | `./gui-experimental` | Desktop app windows | Side panel tab with a live tree, tool chips, node details, Mermaid copy, HTML save |
 
@@ -62,8 +62,8 @@ It refreshes itself as the session runs. Buttons: `tools` (hide tool chips), `me
 `export` (save the interactive HTML page), `refresh`.
 
 **Terminal.** Run `/visual` to open the diagram panel. Keys: `t` toggles tool calls, `e` exports HTML, `f`
-fullscreen, `r` refresh, `q` close. `visual-export` (a server command) writes the HTML and posts its path into the
-session.
+fullscreen, `r` refresh, `q` close. The export is written to `.opencode/visual/` next to the project and the panel
+shows its path.
 
 **Agent tool.** The model can call `visual_diagram` with `format: "ascii" | "mermaid" | "html"` and an optional
 `sessionID` to diagram another session.
@@ -111,6 +111,18 @@ Endpoints, for scripts as well as the page:
 
 A self-contained HTML export has none of this: no routes exist on disk, so it carries no view switch and no picker
 link, and stays a single portable file.
+
+**Controlling the page.** The server starts with the plugin; `/visual-server` manages it in place:
+
+```text
+/visual-server status     the URL, or why it is not running
+/visual-server off        close the listener and free the port; every other feature keeps working
+/visual-server on         reopen it (same host/port rules, env overrides still apply)
+```
+
+`on` / `start` / `up` and `off` / `stop` / `down` are accepted; an unknown word prints the usage line instead of
+acting. Disabling the page outright is still a config matter (`OPENCODE_VISUAL_WEB=0` or `"web": false`), which
+`on` respects: it reports the config reason rather than overriding it.
 
 ## Token anatomy
 

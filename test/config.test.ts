@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { DEFAULT_HOST, DEFAULT_PORT, parseWebConfig } from "../src/config.ts"
+import { DEFAULT_HOST, DEFAULT_PORT, parseServerCommand, parseWebConfig } from "../src/config.ts"
 
 test("serves on localhost by default", () => {
   assert.deepEqual(parseWebConfig(undefined), { enabled: true, host: DEFAULT_HOST, port: DEFAULT_PORT })
@@ -51,4 +51,23 @@ test("rejects unusable values with a reason instead of guessing", () => {
   assert.match(parseWebConfig({ web: { port: 1.5 } }).problem ?? "", /port/)
   assert.match(parseWebConfig(undefined, { OPENCODE_VISUAL_PORT: "-1" }).problem ?? "", /OPENCODE_VISUAL_PORT/)
   assert.match(parseWebConfig(undefined, { OPENCODE_VISUAL_WEB: "maybe" }).problem ?? "", /OPENCODE_VISUAL_WEB/)
+})
+
+test("/visual-server reads on, off and status, with synonyms", () => {
+  for (const verb of ["on", " ON ", "start", "up", "enable"]) {
+    assert.equal(parseServerCommand(verb), "on", `${verb} starts the page`)
+  }
+  for (const verb of ["off", "stop", "down", "disable"]) {
+    assert.equal(parseServerCommand(verb), "off", `${verb} stops the page`)
+  }
+  // No argument means "where am I?", which is the safe default.
+  for (const verb of ["", "  ", "status", "state", undefined]) {
+    assert.equal(parseServerCommand(verb), "status")
+  }
+})
+
+test("an unknown /visual-server verb asks for usage instead of acting", () => {
+  for (const verb of ["restart", "toggle", "yes please", "on now"]) {
+    assert.equal(parseServerCommand(verb), undefined, `${verb} is not a verb`)
+  }
 })
