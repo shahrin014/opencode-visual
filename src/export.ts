@@ -204,9 +204,9 @@ export function safeJson(value: unknown): string {
 export type ViewKind = "tree" | "context"
 
 /**
- * The switch between the session tree and the token anatomy, shared by both
+ * The switch between the tokens view and the session tree, shared by both
  * pages. It carries `?session=`, so changing views keeps the session you were
- * reading. Returns nothing for a self-contained export: the anatomy page is
+ * reading. Returns nothing for a self-contained export: the tokens page is
  * served, not embedded, so a link would be dead on disk.
  */
 export function viewNav(options: {
@@ -218,7 +218,7 @@ export function viewNav(options: {
   const session = encodeURIComponent(options.sessionID)
   const link = (view: ViewKind, label: string, key: string) =>
     `<a class="view" role="tab"${view === options.view ? ' aria-current="page"' : ""} title="${label} (${key})" href="${view === "tree" ? "/" : "/context"}?session=${session}">${label}</a>`
-  return `<nav class="views" role="tablist" aria-label="Views">${link("tree", "Session tree", "1")}${link("context", "Token anatomy", "2")}</nav>`
+  return `<nav class="views" role="tablist" aria-label="Views">${link("context", "Tokens", "1")}${link("tree", "Session tree", "2")}</nav>`
 }
 
 /** Styles for {@link viewNav}; both page templates define the same tokens. */

@@ -295,8 +295,8 @@ document.addEventListener("keydown", (event) => {
     case "e": setAll(false); syncExpandLabel(); break;
     case "c": setAll(true); syncExpandLabel(); break;
     case "s": if (live) go("/sessions"); break;
-    case "1": if (live) go("/"); break;
-    case "2": if (live) go("/context"); break;
+    case "1": if (live) go("/context"); break;
+    case "2": if (live) go("/"); break;
     case "Escape": hideTooltip(); search.value = ""; runSearch(""); break;
   }
 });

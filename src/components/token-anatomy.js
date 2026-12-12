@@ -1,17 +1,20 @@
 import * as d3 from "d3"
 
 /**
- * `<visual-token-anatomy>` — the context as an architecture diagram.
+ * `<visual-token-anatomy>` — the tokens as an architecture diagram.
  *
  *   user → agent infrastructure ─┬─ model (served by the provider)
  *                                ├─ system & tool schemas
  *                                ├─ tools / mcp / skills / conversation
- *                                └─ file system (the files that were read)
+ *                                ├─ file system (files the session read or wrote)
+ *                                └─ agent infrastructure (each subagent, recursively)
  *
  * Every zone is a rounded container, every branch is a bar split into input
- * and output, and branches with children fold down to one summary row. The
- * data property is the snapshot from `src/anatomy-page.ts`; the element owns
- * its styles in a shadow root, so a host page only needs to give it a height.
+ * and output, and branches with children fold down to one summary row. A
+ * subagent gets its own infrastructure zone; sessions in the same directory
+ * share one file-system zone, and a different worktree gets its own.
+ * The data property is the snapshot from `src/anatomy-page.ts`; the element
+ * owns its styles in a shadow root, so a host page only needs to give it a height.
  */
 
 const NS = "http://www.w3.org/2000/svg"
@@ -170,9 +173,8 @@ const TEMPLATE = `
     <button type="button" data-act="svg">SVG</button>
   </div>
   <div class="stage">
-    <svg role="img" aria-label="Token distribution by branch"></svg>
-    <div class="empty" hidden>No token data yet. Run a prompt to fill the context.</div>
-    <div class="tip" hidden></div>
+    <svg role="img" aria-label="Tokens by branch"></svg>
+    <div class="empty" hidden>No token data yet. Run a prompt to fill the context.</div>    <div class="tip" hidden></div>
   </div>
   <footer class="note-foot"></footer>
 </div>
@@ -217,6 +219,39 @@ const clamp = (text, max) => {
 }
 
 const tokenTotal = (tokens) => (tokens?.input ?? 0) + (tokens?.output ?? 0)
+
+const childOfKind = (parent, kind) => parent?.children?.find((child) => child.kind === kind)
+
+/** Every subagent infrastructure below an infrastructure node, depth first. */
+const subagentInfrastructures = (node) => {
+  const out = []
+  const walk = (current) => {
+    for (const child of current?.children ?? []) {
+      if (child.kind !== "infrastructure") continue
+      out.push(child)
+      walk(child)
+    }
+  }
+  walk(node)
+  return out
+}
+
+/** The main infrastructure first, then one entry per subagent. */
+const infrastructureNodes = (main) => (main ? [main, ...subagentInfrastructures(main)] : [])
+
+/** The file-system node an infrastructure owns, if any. */
+const fileSystemOf = (infra) => childOfKind(infra, "filesystem")
+
+/** The infrastructure node a subagent hangs from. */
+const parentInfrastructure = (target, root) => {
+  for (const child of root?.children ?? []) {
+    if (child.kind !== "infrastructure") continue
+    if (child === target) return root
+    const found = parentInfrastructure(target, child)
+    if (found) return found
+  }
+  return undefined
+}
 
 /** `≈ in 3.4k · out 200`, right-aligned. */
 const tokenPair = (x, y, tokens, opts = {}) => {
@@ -390,12 +425,14 @@ class VisualTokenAnatomy extends HTMLElement {
     this.#data = value
     if (!this.#seeded && value?.root) {
       this.#seeded = true
-      // Sections start folded: the zone stays one screen tall, and the
+      // Sections start folded: each zone stays one screen tall, and the
       // preview line under each header says what is inside.
-      const infra = value.root.children?.[0]
-      for (const kind of SECTION_ORDER) {
-        const section = infra?.children?.find((child) => child.kind === kind)
-        if (section && (section.children?.length ?? 0) > 0) this.#folded.add(section.id)
+      const main = value.root.children?.[0]
+      for (const infra of infrastructureNodes(main)) {
+        for (const kind of SECTION_ORDER) {
+          const section = childOfKind(infra, kind)
+          if (section && (section.children?.length ?? 0) > 0) this.#folded.add(section.id)
+        }
       }
     }
     if (this.isConnected) this.#render()
@@ -436,7 +473,7 @@ class VisualTokenAnatomy extends HTMLElement {
     }
     this.empty.hidden = true
     this.foot.textContent = data.note ?? ""
-    this.svgEl.setAttribute("aria-label", `${data.title ?? "Session"}: token distribution by branch`)
+    this.svgEl.setAttribute("aria-label", `${data.title ?? "Session"}: tokens by branch`)
     this.#draw(data)
     if (!this.#fitted) {
       this.#fitted = true
@@ -452,28 +489,100 @@ class VisualTokenAnatomy extends HTMLElement {
 
   #draw(data) {
     const content = this.#contentEl
-    const infraNode = data.root.children?.[0]
-    const byKind = (parent, kind) => parent?.children?.find((child) => child.kind === kind)
-    const agentNode = byKind(infraNode, "agent")
-    const baselineNode = byKind(infraNode, "baseline")
-    const filesNode = byKind(infraNode, "filesystem")
-    const sections = SECTION_ORDER.map((kind) => byKind(infraNode, kind)).filter(Boolean)
+    const mainNode = data.root.children?.[0]
     const maxTotal = Math.max(1, (data.totals?.input ?? 0) + (data.totals?.output ?? 0))
-
     const margin = GEO.margin
-    const infra = { x: margin + GEO.leftW + GEO.leftGap, y: margin, w: GEO.infraW }
-    const infraX = infra.x + GEO.pad
-    const infraW = infra.w - GEO.pad * 2
-    const fsBox = { x: infra.x + infra.w + GEO.zoneGap, y: margin, w: GEO.fsW }
+    const infraX = margin + GEO.leftW + GEO.leftGap
 
-    const agent = { x: infraX, y: infra.y + 82, w: infraW, h: GEO.agentH }
-    const baseline = { x: infraX, y: agent.y + agent.h + 14, w: infraW, h: GEO.baselineH }
-    const sectionsTop = baseline.y + baseline.h + 16
+    // One card per infrastructure, main first, then each subagent. Stacking
+    // them keeps the diagram readable while every subagent still gets the
+    // same model / schemas / tools / conversation treatment as the main one.
+    const boxes = []
+    let cursor = margin
+    for (const infra of infrastructureNodes(mainNode)) {
+      const geometry = this.#infraGeometry(infra)
+      boxes.push({ node: infra, x: infraX, y: cursor, w: GEO.infraW, h: geometry.height, geometry })
+      cursor += geometry.height + 42
+    }
+    if (boxes.length === 0) return
 
-    // Lay the sections out first: the zone height follows their fold state.
+    // File systems are shared per directory: two sessions in the same folder
+    // point at the same zone, and a different worktree gets its own.
+    const fileSystems = []
+    const fileSystemsById = new Map()
+    for (const box of boxes) {
+      const node = fileSystemOf(box.node)
+      if (!node || fileSystemsById.has(node.id)) continue
+      const entry = { node, height: this.#fileHeight(node), y: 0, anchor: box.y }
+      fileSystemsById.set(node.id, entry)
+      fileSystems.push(entry)
+    }
+    let fileCursor = margin
+    for (const entry of fileSystems) {
+      entry.y = Math.max(entry.anchor, fileCursor)
+      fileCursor = entry.y + entry.height + 40
+    }
+
+    // Delegation wires sit behind the cards; the file-system ports sit on top.
+    const links = node("g")
+    for (const box of boxes) {
+      if (!box.node.subagent) continue
+      const parent = parentInfrastructure(box.node, mainNode)
+      const parentBox = boxes.find((candidate) => candidate.node === parent)
+      if (parentBox) links.append(this.#delegateLink(parentBox, box))
+    }
+    content.append(links)
+
+    for (const entry of fileSystems) {
+      entry.box = { x: infraX + GEO.infraW + GEO.zoneGap, y: entry.y, w: GEO.fsW }
+      content.append(this.#fileZone(entry.box, entry.node).group)
+    }
+
+    for (const box of boxes) content.append(this.#infraZone(box, data, maxTotal))
+
+    for (const box of boxes) {
+      const fileNode = fileSystemOf(box.node)
+      const entry = fileNode ? fileSystemsById.get(fileNode.id) : undefined
+      if (entry) content.append(this.#fileLink(box, entry.box, entry.height))
+    }
+
+    // Left column: the prompt, then the totals it produced.
+    const mainBox = boxes[0]
+    const agentTop = mainBox.y + mainBox.geometry.agentY
+    const userBox = { x: margin, y: agentTop + GEO.agentH / 2 - 58, w: GEO.leftW, h: 116 }
+    content.append(this.#userCard(userBox, data.root, data, maxTotal))
+    content.append(this.#totalCard({ x: margin, y: mainBox.y + mainBox.h - 246, w: GEO.leftW, h: 226 }, data))
+    content.append(
+      node(
+        "path",
+        {
+          d: `M${userBox.x + userBox.w},${userBox.y + 58} L${infraX - 3},${userBox.y + 58}`,
+          class: "wire",
+          "marker-end": "url(#va-arrow)",
+        },
+      ),
+      node(
+        "text",
+        {
+          x: (userBox.x + userBox.w + infraX) / 2,
+          y: userBox.y + 48,
+          "text-anchor": "middle",
+          class: "note",
+        },
+        "prompt",
+      ),
+    )
+  }
+
+  #infraGeometry(infraNode) {
+    const agentY = 82
+    const baselineY = agentY + GEO.agentH + 14
+    const sectionsTop = baselineY + GEO.baselineH + 16
     const laid = []
     let cursor = sectionsTop
-    for (const section of sections) {
+    for (const kind of SECTION_ORDER) {
+      const section = childOfKind(infraNode, kind)
+      if (!section) continue
       const open = !this.#folded.has(section.id) && (section.children?.length ?? 0) > 0
       const children = section.children?.length ?? 0
       const rows = Math.min(children, GEO.maxRows)
@@ -483,56 +592,62 @@ class VisualTokenAnatomy extends HTMLElement {
       laid.push({ section, open, rows, y: cursor, h })
       cursor += h + 10
     }
-    const infraBottom = (laid.length > 0 ? cursor - 10 : sectionsTop) + GEO.pad
-    const infraH = infraBottom - infra.y
+    const bottom = (laid.length > 0 ? cursor - 10 : sectionsTop) + GEO.pad
+    return { height: bottom, agentY, baselineY, sectionsTop, laid }
+  }
 
-    content.append(
-      this.#zone(infra, infraH, {
+  #infraZone(box, data, maxTotal) {
+    const infraNode = box.node
+    const geometry = box.geometry
+    const x = box.x + GEO.pad
+    const width = box.w - GEO.pad * 2
+    const agent = { x, y: box.y + geometry.agentY, w: width, h: GEO.agentH }
+    const baseline = { x, y: box.y + geometry.baselineY, w: width, h: GEO.baselineH }
+    const detail = clamp(
+      [infraNode.detail, infraNode.directory].filter(Boolean).join(" · "),
+      92,
+    )
+    const group = node("g")
+    group.append(
+      this.#zone(box, box.h, {
         label: "agent infrastructure",
         color: KIND.infrastructure,
-        chip: { label: `${data.totals?.sessions ?? 0} sessions`, w: 104 },
-        tokens: infraNode?.tokens,
-        detail: "everything the next model call is handed: the model, its tools, the files, and the conversation",
+        chip: {
+          label: infraNode.subagent ? "subagent" : "main",
+          w: infraNode.subagent ? 78 : 48,
+        },
+        tokens: infraNode.tokens,
+        detail,
         estimate: true,
       }),
     )
+    group.append(this.#modelCard(agent, childOfKind(infraNode, "agent"), data, maxTotal, infraNode))
+    const baselineNode = childOfKind(infraNode, "baseline")
+    if (baselineNode) group.append(this.#baselineStrip(baseline, baselineNode, maxTotal))
+    for (const entry of geometry.laid) {
+      group.append(this.#section({ ...entry, y: box.y + entry.y }, x, width, data))
+    }
+    return group
+  }
 
-    content.append(this.#modelCard(agent, agentNode, data, maxTotal))
-    if (baselineNode) content.append(this.#baselineStrip(baseline, baselineNode, maxTotal))
-
-    for (const entry of laid) content.append(this.#section(entry, infraX, infraW, data))
-
-    const fs = this.#fileZone(fsBox, filesNode)
-    content.append(fs.group)
-
-    // Ports: the tools section is what reads and writes the file system.
-    const toolEntry = laid.find((entry) => entry.section.kind === "tools")
-    const portY = toolEntry ? toolEntry.y + Math.min(24, toolEntry.h / 2) : agent.y + 62
-    const clamped = Math.max(fsBox.y + 70, Math.min(fsBox.y + fs.h - 60, portY))
-    content.append(this.#ports(infra, fsBox, clamped))
-
-    // Left column: the prompt, then the totals it produced.
-    const userBox = { x: margin, y: agent.y + agent.h / 2 - 58, w: GEO.leftW, h: 116 }
-    content.append(this.#userCard(userBox, data.root, data, maxTotal))
-    content.append(this.#totalCard({ x: margin, y: infraBottom - 246, w: GEO.leftW, h: 226 }, data))
-    content.append(
-      node(
-        "path",
-        {
-          d: `M${userBox.x + userBox.w},${userBox.y + 58} L${infra.x - 3},${userBox.y + 58}`,
-          class: "wire",
-          "marker-end": "url(#va-arrow)",
-        },
-      ),
+  #delegateLink(parentBox, childBox) {
+    // Route down the gutter beside the infrastructure column, so a link to a
+    // subagent further down never has to cross another subagent's card.
+    const laneX = parentBox.x - 22
+    const y1 = parentBox.y + parentBox.h - 24
+    const y2 = childBox.y + 24
+    return node(
+      "g",
+      {},
+      node("path", {
+        d: `M${parentBox.x},${y1} L${laneX},${y1} L${laneX},${y2} L${childBox.x - 4},${y2}`,
+        class: "wire",
+        "marker-end": "url(#va-arrow)",
+      }),
       node(
         "text",
-        {
-          x: (userBox.x + userBox.w + infra.x) / 2,
-          y: userBox.y + 48,
-          "text-anchor": "middle",
-          class: "note",
-        },
-        "prompt",
+        { x: laneX - 7, y: (y1 + y2) / 2, "text-anchor": "end", class: "note" },
+        "subagent",
       ),
     )
   }
@@ -575,7 +690,7 @@ class VisualTokenAnatomy extends HTMLElement {
     return group
   }
 
-  #modelCard(box, agentNode, data, maxTotal) {
+  #modelCard(box, agentNode, data, maxTotal, scope = data.root?.children?.[0]) {
     const group = node("g", { class: "node" })
     const models = agentNode?.children ?? []
     const model = models[0]
@@ -585,6 +700,7 @@ class VisualTokenAnatomy extends HTMLElement {
     const provider = models.length > 1 ? "" : (model?.provider ?? "")
     const cost = agentNode?.cost ?? 0
     const calls = agentNode?.count ?? 0
+    const sessions = scope?.sessions ?? data.totals?.sessions ?? 0
     const max = Math.max(1, maxTotal)
 
     group.append(
@@ -619,7 +735,7 @@ class VisualTokenAnatomy extends HTMLElement {
       node(
         "text",
         { x: box.x + box.w - 18, y: box.y + 78, "text-anchor": "end", class: "note" },
-        `${calls} model ${calls === 1 ? "call" : "calls"} · ${data.totals?.sessions ?? 0} sessions`,
+        `${calls} model ${calls === 1 ? "call" : "calls"} · ${sessions} ${sessions === 1 ? "session" : "sessions"}`,
       ),
     )
     this.#hover(group, () =>
@@ -791,6 +907,17 @@ class VisualTokenAnatomy extends HTMLElement {
   // File system
   // -------------------------------------------------------------------------
 
+  #fileHeight(filesNode) {
+    const rows = buildFileRows(filesNode?.children ?? [])
+    return (
+      GEO.fileHeaderH +
+      GEO.fileDescH +
+      GEO.fileTableH +
+      Math.max(1, rows.length) * GEO.fileRowH +
+      GEO.fileSummaryH
+    )
+  }
+
   #fileZone(box, filesNode) {
     const rows = buildFileRows(filesNode?.children ?? [])
     const touches = (filesNode?.children ?? []).reduce(
@@ -841,7 +968,14 @@ class VisualTokenAnatomy extends HTMLElement {
         `${filesNode?.children?.length ?? 0} files · ${touches} touches`,
       ),
       tokenPair(box.x + box.w - 20, box.y + 28, filesNode?.tokens, { estimate: true }),
-      node("text", { x: x, y: box.y + 66, class: "note" }, "files that entered a prompt, and the tokens each read or write cost"),
+      node(
+        "text",
+        { x: x, y: box.y + 66, class: "note" },
+        clamp(
+          [filesNode?.directory, "files that entered a prompt"].filter(Boolean).join(" · "),
+          82,
+        ),
+      ),
       node("text", { x, y: box.y + 90, class: "cap", "font-size": 9 }, "file"),
       node(
         "text",
@@ -1011,30 +1145,34 @@ class VisualTokenAnatomy extends HTMLElement {
     return { group, h }
   }
 
-  #ports(infra, fsBox, y) {
-    const leftX = infra.x + infra.w
+  #fileLink(infraBox, fsBox, fsHeight) {
+    const leftX = infraBox.x + infraBox.w
     const rightX = fsBox.x
     const mid = (leftX + rightX) / 2
-    const group = node("g")
-    group.append(
+    const inY = infraBox.y + Math.min(92, infraBox.h / 3)
+    const inTargetY = fsBox.y + Math.min(78, fsHeight / 3)
+    const outY = Math.min(infraBox.y + infraBox.h - 28, inY + 54)
+    const outTargetY = Math.min(fsBox.y + fsHeight - 28, inTargetY + 54)
+    return node(
+      "g",
+      {},
       node("path", {
-        d: `M${rightX},${y} L${leftX + 4},${y}`,
+        d: `M${rightX},${inTargetY} C${mid},${inTargetY} ${mid},${inY} ${leftX + 4},${inY}`,
         class: "wire",
         "marker-end": "url(#va-arrow)",
       }),
       node("path", {
-        d: `M${leftX},${y + 54} L${rightX - 4},${y + 54}`,
+        d: `M${leftX},${outY} C${mid},${outY} ${mid},${outTargetY} ${rightX - 4},${outTargetY}`,
         class: "wire",
         "marker-end": "url(#va-arrow)",
       }),
-      dot(leftX, y, "#5d6a80", 2.6),
-      dot(rightX, y, "#5d6a80", 2.6),
-      dot(leftX, y + 54, "#5d6a80", 2.6),
-      dot(rightX, y + 54, "#5d6a80", 2.6),
-      node("text", { x: mid, y: y - 9, class: "note", "text-anchor": "middle" }, "read"),
-      node("text", { x: mid, y: y + 71, class: "note", "text-anchor": "middle" }, "write"),
+      dot(leftX, inY, "#5d6a80", 2.6),
+      dot(rightX, inTargetY, "#5d6a80", 2.6),
+      dot(leftX, outY, "#5d6a80", 2.6),
+      dot(rightX, outTargetY, "#5d6a80", 2.6),
+      node("text", { x: mid, y: Math.min(inY, inTargetY) - 9, class: "note", "text-anchor": "middle" }, "read"),
+      node("text", { x: mid, y: Math.max(outY, outTargetY) + 17, class: "note", "text-anchor": "middle" }, "write"),
     )
-    return group
   }
 
   // -------------------------------------------------------------------------
@@ -1173,12 +1311,14 @@ class VisualTokenAnatomy extends HTMLElement {
 
   #setAll(collapsed) {
     if (!this.#data?.root) return
-    const infraNode = this.#data.root.children?.[0]
+    const main = this.#data.root.children?.[0]
     this.#folded.clear()
     if (collapsed) {
-      for (const kind of SECTION_ORDER) {
-        const section = infraNode?.children?.find((child) => child.kind === kind)
-        if (section) this.#folded.add(section.id)
+      for (const infra of infrastructureNodes(main)) {
+        for (const kind of SECTION_ORDER) {
+          const section = childOfKind(infra, kind)
+          if (section) this.#folded.add(section.id)
+        }
       }
     }
     this.#render()
@@ -1241,7 +1381,7 @@ class VisualTokenAnatomy extends HTMLElement {
     const blob = new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" })
     const anchor = document.createElement("a")
     anchor.href = URL.createObjectURL(blob)
-    anchor.download = "token-anatomy.svg"
+    anchor.download = "tokens.svg"
     anchor.click()
     URL.revokeObjectURL(anchor.href)
   }

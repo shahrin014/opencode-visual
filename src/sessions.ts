@@ -128,8 +128,8 @@ function item(row: SessionRow, now: number): string {
   </a>
   <span class="when" title="${escapeHtml(new Date(row.updated).toISOString())}">${escapeHtml(ago(row.updated, now))}</span>
   <span class="views">
+    <a class="btn" href="/context?session=${id}" title="Tokens">tokens</a>
     <a class="btn" href="/?session=${id}" title="Session tree">tree</a>
-    <a class="btn" href="/context?session=${id}" title="Token anatomy">anatomy</a>
   </span>
 </li>`
 }

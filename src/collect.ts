@@ -39,6 +39,10 @@ export interface RawSession {
   }
   readonly time: { readonly created: number; readonly updated?: number }
   readonly outcome?: "succeeded" | "failed" | "interrupted"
+  /** Some adapters put the working directory on the session itself… */
+  readonly directory?: string
+  /** …and the server's session shape nests it under `location`. */
+  readonly location?: { readonly directory?: string }
 }
 
 interface RawTokenUsage {
@@ -148,12 +152,12 @@ export function collectGraph(
 }
 
 /**
- * Collect the token anatomy of the same tree the graph shows.
+ * Collect the tokens of the same tree the graph shows.
  *
  * The graph answers "what ran"; this answers "what filled the context". User
  * prompts, assistant steps, tool results, skills, MCP calls and files all enter
  * the next model call, and each one is attributed to the prompt growth it
- * caused.
+ * caused. Each subagent becomes its own infrastructure branch.
  */
 export function collectAnatomy(
   sessions: readonly RawSession[],
@@ -168,10 +172,12 @@ export function collectAnatomy(
     .filter((session) => wanted.has(session.id))
     .map((session) => ({
       id: session.id,
+      parentID: session.parentID,
       title: session.title ?? session.id,
       agent: session.agent,
       provider: session.model?.providerID,
       model: session.model?.id,
+      directory: session.directory ?? session.location?.directory,
       cost: session.cost,
       tokens: {
         input: session.tokens.input,

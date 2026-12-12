@@ -21,7 +21,8 @@ test("a live page switches views and keeps the session", () => {
   assert.match(nav, /aria-current="page"[^>]*>Session tree/)
   assert.ok(nav.includes(`href="/?session=${encodeURIComponent("ses_a b")}"`))
   assert.ok(nav.includes(`href="/context?session=${encodeURIComponent("ses_a b")}"`))
-  assert.ok(!/aria-current="page"[^>]*>Token anatomy/.test(nav), "only the current view is marked")
+  assert.ok(nav.indexOf(">Tokens<") < nav.indexOf(">Session tree<"), "tokens is the first view")
+  assert.ok(!/aria-current="page"[^>]*>Tokens/.test(nav), "only the current view is marked")
 })
 
 test("a live page links back to the picker", () => {

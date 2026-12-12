@@ -13,10 +13,10 @@ import { type SessionRow, renderSessionsHtml } from "./sessions.ts"
  * on its own port (localhost by default). Routes:
  *
  *   GET /                         the interactive session tree, live
- *   GET /context                  the token-anatomy view, live
+ *   GET /context                  the tokens view, live
  *   GET /sessions                 every session this server can draw
  *   GET /api/graph?session=       the current graph snapshot as JSON
- *   GET /api/context?session=     the token-anatomy snapshot as JSON
+ *   GET /api/context?session=     the tokens snapshot as JSON
  *   GET /api/sessions             the session list as JSON
  *   GET /api/events?session=      server-sent events: one `snapshot` per change
  *   GET /api/context/events       the same stream for the anatomy view
@@ -29,13 +29,13 @@ export interface GraphServerOptions {
   readonly port: number
   /** The graph rooted at a session, or undefined when it does not exist. */
   readonly build: (sessionID: string) => Promise<SessionGraph | undefined>
-  /** The token anatomy for the same tree. Enables the `/context` routes. */
+  /** The tokens for the same tree. Enables the `/context` routes. */
   readonly buildContext?: (sessionID: string) => Promise<Anatomy | undefined>
   /** Which session to show when the URL names none. */
   readonly fallbackSession: () => Promise<string | undefined>
   /** The page's client code: the built bundle, or Vite's dev tags (see `renderHtml`). */
   readonly page: () => string | undefined
-  /** The token-anatomy page's client code. */
+  /** The tokens page's client code. */
   readonly contextPage?: () => string | undefined
   /** The sessions the picker can offer. Its argument is the session the URL named, if any. */
   readonly sessions?: (sessionID: string | undefined) => Promise<readonly SessionRow[]>
@@ -174,7 +174,7 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     }
     const snapshot = await contextFor(graph.root.id, graph)
     if (!snapshot) {
-      notFoundPage(response, "the token-anatomy view is not enabled")
+      notFoundPage(response, "the tokens view is not enabled")
       return
     }
     const query = `session=${encodeURIComponent(graph.root.id)}`
@@ -222,7 +222,7 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
     }
     const snapshot = await contextFor(graph.root.id, graph)
     if (!snapshot) {
-      notFound(response, "the token-anatomy view is not enabled")
+      notFound(response, "the tokens view is not enabled")
       return
     }
     sendJson(response, snapshot)
@@ -246,12 +246,12 @@ export async function startGraphServer(options: GraphServerOptions): Promise<Gra
       return
     }
     if (view === "context" && !options.buildContext) {
-      notFound(response, "the token-anatomy view is not enabled")
+      notFound(response, "the tokens view is not enabled")
       return
     }
     const snapshot = view === "context" ? await contextFor(graph.root.id, graph) : undefined
     if (view === "context" && !snapshot) {
-      notFound(response, "the token-anatomy view is not enabled")
+      notFound(response, "the tokens view is not enabled")
       return
     }
     response.writeHead(200, {

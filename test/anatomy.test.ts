@@ -223,3 +223,51 @@ test("costs and counts are carried into the agent model detail", () => {
   assert.match(agent?.children[0]?.detail ?? "", /\$0\.25/)
   assert.equal(find(anatomy.totals).calls, 1)
 })
+
+test("each subagent gets its own infrastructure and shares a file system per worktree", () => {
+  const fileStep = (path: string) =>
+    step(usage(100, 10), [
+      { type: "tool", name: "read", input: { path }, result: "x".repeat(400) },
+    ])
+
+  const anatomy = buildAnatomy([
+    session([user("start"), fileStep("src/a.ts")], {
+      id: "root",
+      title: "Root",
+      directory: "/repo/main",
+    }),
+    session([fileStep("src/b.ts")], {
+      id: "child",
+      parentID: "root",
+      title: "Child",
+      directory: "/repo/main",
+    }),
+    session([fileStep("src/c.ts")], {
+      id: "other",
+      parentID: "root",
+      title: "Other worktree",
+      directory: "/repo/worktree",
+    }),
+  ])
+
+  const main = anatomy.root.children[0]
+  const subagents = main?.children.filter((node) => node.kind === "infrastructure") ?? []
+  assert.equal(subagents.length, 2, "the two subagents are separate infrastructure nodes")
+  assert.equal(subagents.find((node) => node.title === "Child")?.subagent, true)
+
+  const child = subagents.find((node) => node.title === "Child")
+  const other = subagents.find((node) => node.title === "Other worktree")
+  const mainFiles = main?.children.find((node) => node.kind === "filesystem")
+  const childFiles = child?.children.find((node) => node.kind === "filesystem")
+  const otherFiles = other?.children.find((node) => node.kind === "filesystem")
+
+  assert.equal(mainFiles?.id, childFiles?.id, "same folder shares one file-system node")
+  assert.notEqual(mainFiles?.id, otherFiles?.id, "a different worktree gets its own node")
+  assert.deepEqual(
+    mainFiles?.children.map((node) => node.label).sort(),
+    ["src/a.ts", "src/b.ts"],
+    "the shared node holds both sessions' files",
+  )
+  assert.deepEqual(otherFiles?.children.map((node) => node.label), ["src/c.ts"])
+  assert.equal(anatomy.totals.files, 3, "files are counted once across worktrees")
+})

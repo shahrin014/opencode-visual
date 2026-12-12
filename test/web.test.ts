@@ -84,7 +84,7 @@ test("the two views switch into each other without losing the session", async ()
   assert.match(page, /aria-current="page"[^>]*>Session tree/)
 
   const context = await (await fetch(`${server.url}/context?session=${rootID}`)).text()
-  assert.match(context, /aria-current="page"[^>]*>Token anatomy/)
+  assert.match(context, /aria-current="page"[^>]*>Tokens/)
   assert.ok(context.includes(`href="/?session=${rootID}"`), "the tree is one click away")
 })
 

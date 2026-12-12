@@ -75,20 +75,20 @@ The server part also hosts the graph itself, so a headless box has something to 
 ```text
 http://127.0.0.1:4319/                     the latest root session
 http://127.0.0.1:4319/?session=<id>        that session's tree
-http://127.0.0.1:4319/context?session=<id> the same session's token anatomy
+http://127.0.0.1:4319/context?session=<id> the same session's tokens
 http://127.0.0.1:4319/sessions              every session this server can draw
 ```
 
 The three pages are one product, not three URLs:
 
-- **A switch in the header** moves between the session tree and the token anatomy. It carries `?session=`, so
-  changing views keeps the session you were reading.
+- **A switch in the header** moves between the tokens view and the session tree. Tokens comes first. It carries
+  `?session=`, so changing views keeps the session you were reading.
 - **`sessions`** opens the picker, which lists one row per root with its subagent count, cost, tokens, status and age.
   Each row opens either view directly. A subagent is not a row of its own: opening it shows the tree it belongs to.
   From a page with a missing session, the picker (and the latest session) is the way out instead of a bare 404.
   The picker spans every location the server can read, and `/` means "the session that changed last", so one page
   covers all your projects rather than only the directory OpenCode happened to load the plugin from.
-- **Keyboard**, since both views are mostly canvas: `1` tree, `2` anatomy, `s` sessions, `/` search, `f` fit,
+- **Keyboard**, since both views are mostly canvas: `1` tokens, `2` session tree, `s` sessions, `/` search, `f` fit,
   `e` / `c` expand or collapse all, `Escape` clears the search.
 
 The page is the same d3 view as the export, plus **live updates**: it subscribes to server-sent events and redraws
@@ -101,13 +101,13 @@ Endpoints, for scripts as well as the page:
 | Route | Returns |
 | --- | --- |
 | `GET /` | the interactive page (HTML, d3 inlined) |
-| `GET /context` | the token-anatomy page (HTML, live) |
+| `GET /context` | the tokens page (HTML, live) |
 | `GET /sessions` | the session picker (HTML) |
 | `GET /api/graph?session=` | the current snapshot as JSON |
-| `GET /api/context?session=` | the token anatomy as JSON |
+| `GET /api/context?session=` | the tokens as JSON |
 | `GET /api/sessions` | the picker's rows as JSON |
 | `GET /api/events?session=` | server-sent events, one `snapshot` per change |
-| `GET /api/context/events?session=` | the same stream for the anatomy page |
+| `GET /api/context/events?session=` | the same stream for the tokens page |
 | `GET /api/mermaid?session=` | the same graph as a Mermaid flowchart |
 | `GET /api/text?session=` | the same graph as plain text |
 
@@ -131,30 +131,37 @@ otherwise fight over the port: the first binds it and the rest reuse it. If a *d
 default 4319, `on` (and startup) serve on an OS-assigned free port and say so — `status` always reports the URL that
 actually exists. An explicitly configured port is never silently changed; it reports the conflict instead.
 
-## Token anatomy
+## Tokens
 
 `/context` answers a different question from the session tree: *where did the context go?* It draws the tree as an
 architecture diagram instead of a graph of sessions:
 
 ```text
-user ──▶ agent infrastructure ─┬─ model (served by your provider)
-                               ├─ system & tool schemas
-                               ├─ tools       (folded: calls, results enter the prompt)
-                               ├─ mcp         (folded: server · tool)
-                               ├─ skills      (folded: skills the user attached)
-                               ├─ conversation(folded: replies and reasoning)
-                               └─ file system (files read, files written)
+user ──▶ agent infrastructure (main) ─┬─ model (served by your provider)
+                                      ├─ system & tool schemas
+                                      ├─ tools       (folded: calls, results enter the prompt)
+                                      ├─ mcp         (folded: server · tool)
+                                      ├─ skills      (folded: skills the user attached)
+                                      ├─ conversation(folded: replies and reasoning)
+                                      ├─ file system (the folder or worktree)
+                                      └─ agent infrastructure (subagent) ─┬─ model, schemas, tools…
+                                                                          ├─ …
+                                                                          └─ file system (only for another worktree)
 ```
+
+Every subagent is its own agent-infrastructure node, with the same model, schemas, tools and conversation treatment as
+the main one. Sessions that work in the same folder or worktree share one `file system` zone; a subagent in a
+different worktree gets its own, so two branches never look like they touched the same files.
 
 Every zone, section and file row carries a bar split into input and output. Sections with children fold to one
 summary row (`read ×5 · grep ×3 · bash ×3 · +4 more`) and expand to per-call rows. The `file system` zone builds a
-real tree from the file paths, marks reads (`R2`) and writes (`W1`), and connects to the infrastructure zone with
+real tree from the file paths, marks reads (`R2`) and writes (`W1`), and connects to its infrastructure zone with
 `read` / `write` ports. Provider-reported numbers (the model branch) are unmarked; everything attributed from
 message content is prefixed with `≈`.
 
 **Folded (default)** — the zone stays one screen tall; each section shows its total and a preview of what is inside.
 
-![The token-anatomy page: user card, the agent-infrastructure zone with a model card and four folded sections, and the file-system zone connected by read and write ports](docs/token-anatomy-folded.png)
+![The tokens page: user card, the agent-infrastructure zone with a model card and four folded sections, and the file-system zone connected by read and write ports](docs/token-anatomy-folded.png)
 
 **Expanded** — `Expand all` opens every section into per-call rows, and the zone grows while the file system stays put.
 
@@ -195,7 +202,7 @@ exercises the same component, data loading, and CSS as the shipped bundle.
 ## Development
 
 ```sh
-npm run dev:page     # the graph and token-anatomy pages with hot reload, fixtures, live updates
+npm run dev:page     # the graph and tokens pages with hot reload, fixtures, live updates
 npm test             # node --test: config parsing, graph model, anatomy, the HTTP + SSE surface
 npm run build        # dist/page.js, dist/anatomy.js, dist/elements.js, then dist/gui-experimental.cjs
 npm run preview:panel  # the desktop panel against fixtures

@@ -19,7 +19,7 @@ export function loadPage(): string | undefined {
   return cachedPage ?? undefined
 }
 
-/** The token-anatomy page's built client, `dist/anatomy.js`. */
+/** The tokens page's built client, `dist/anatomy.js`. */
 export function loadAnatomyPage(): string | undefined {
   if (cachedAnatomy === undefined) cachedAnatomy = readBundle("anatomy.js")
   return cachedAnatomy ?? undefined

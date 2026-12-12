@@ -1,4 +1,4 @@
-// The token-anatomy page's client. The drawing lives in the reusable
+// The tokens page's client. The drawing lives in the reusable
 // `<visual-token-anatomy>` element; this file only hands it the first snapshot
 // and streams later ones in.
 import "../components/index.js"
@@ -11,7 +11,7 @@ if (element) element.data = snapshot
 function apply(next) {
   if (!next || !next.root) return
   if (element) element.data = next
-  if (next.title) document.title = next.title + " · token anatomy"
+  if (next.title) document.title = next.title + " · tokens"
 }
 
 apply(snapshot)
@@ -49,8 +49,8 @@ if (live) {
   document.addEventListener("keydown", (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return
     if (event.target.closest?.("input, textarea, [contenteditable]")) return
-    if (event.key === "1") go("/")
-    else if (event.key === "2") go("/context")
+    if (event.key === "1") go("/context")
+    else if (event.key === "2") go("/")
     else if (event.key === "s") go("/sessions")
   })
 }
